@@ -1,0 +1,54 @@
+{
+  "@type": "forumTopics",
+  "total_count": 3,
+  "topics": [
+    {
+      "@type": "forumTopic",
+      "info": {
+        "@type": "forumTopicInfo",
+        "message_thread_id": 1,
+        "name": "General",
+        "is_outgoing": false,
+        "is_closed": false,
+        "is_hidden": false,
+        "is_pinned": true
+      },
+      "last_message": null,
+      "is_marked_as_unread": false,
+      "unread_count": 0
+    },
+    {
+      "@type": "forumTopic",
+      "info": {
+        "@type": "forumTopicInfo",
+        "message_thread_id": 2,
+        "name": "Releases",
+        "is_outgoing": true,
+        "is_closed": false,
+        "is_hidden": false,
+        "is_pinned": false
+      },
+      "last_message": null,
+      "is_marked_as_unread": true,
+      "unread_count": 3
+    },
+    {
+      "@type": "forumTopic",
+      "info": {
+        "@type": "forumTopicInfo",
+        "message_thread_id": 3,
+        "name": "Archive",
+        "is_outgoing": false,
+        "is_closed": true,
+        "is_hidden": true,
+        "is_pinned": false
+      },
+      "last_message": null,
+      "is_marked_as_unread": false,
+      "unread_count": 0
+    }
+  ],
+  "next_offset_date": 0,
+  "next_offset_message_id": 0,
+  "next_offset_message_thread_id": 0
+}

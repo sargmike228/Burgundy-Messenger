@@ -1,0 +1,13 @@
+{
+  "@type": "message",
+  "id": 42,
+  "chat_id": 7,
+  "date": 1798588800,
+  "is_outgoing": false,
+  "content": {
+    "@type": "messageCall",
+    "is_video": false,
+    "duration": 0,
+    "discard_reason": { "@type": "callDiscardReasonMissed" }
+  }
+}
