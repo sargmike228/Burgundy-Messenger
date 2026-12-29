@@ -73,9 +73,21 @@ if [[ ! -s "$LIB32" || ! -s "$LIB64" || ! -s "$JAVA_WRAPPER" ]]; then
     ./build-tdlib.sh "$SDK_DIR" "$NDK_VERSION" "third-party/openssl" "c++_static" "JSONJava" "$ANDROID_API" "$ABIS"
 fi
 
-LLVM_STRIP="$(find "$SDK_DIR/ndk/$NDK_VERSION/toolchains/llvm/prebuilt" -type f -name llvm-strip -print -quit)"
+# NDK tool binaries may be symlinks. Do not use find -type f here:
+# that predicate skips symlinked llvm-strip launchers on some NDK packages.
+LLVM_STRIP=""
+LLVM_STRIP_ROOT="$SDK_DIR/ndk/$NDK_VERSION/toolchains/llvm/prebuilt"
+if [[ -d "$LLVM_STRIP_ROOT" ]]; then
+  while IFS= read -r candidate; do
+    if [[ -x "$candidate" ]]; then
+      LLVM_STRIP="$candidate"
+      break
+    fi
+  done < <(find "$LLVM_STRIP_ROOT" -name llvm-strip -print)
+fi
 if [[ -z "$LLVM_STRIP" ]]; then
-  echo "Could not find the NDK llvm-strip binary." >&2
+  echo "Could not find an executable NDK llvm-strip binary under: $LLVM_STRIP_ROOT" >&2
+  find "$LLVM_STRIP_ROOT" -maxdepth 4 -name 'llvm-strip*' -ls >&2 2>/dev/null || true
   exit 4
 fi
 "$LLVM_STRIP" --strip-debug "$LIB32"
