@@ -167,8 +167,10 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         fp.topMargin = dp(42);
         page.addView(form, fp);
 
-        String hint;
-        String action;
+        // Значения по умолчанию нужны компилятору: ветка OTHER_DEVICE
+        // не использует поле ввода и кнопку, но switch не гарантирует их присваивание.
+        String hint = "";
+        String action = "";
         int inputType = android.text.InputType.TYPE_CLASS_TEXT;
         switch (step) {
             case PHONE: hint = "Номер телефона"; action = "Продолжить"; inputType = android.text.InputType.TYPE_CLASS_PHONE; break;
