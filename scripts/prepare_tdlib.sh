@@ -4,8 +4,8 @@ set -euo pipefail
 # Build the official TDLib JSONJava Android interface for both ARM ABIs.
 # Supported build host: 64-bit Linux/macOS/Windows Bash. 32-bit Termux is not a supported host.
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK_DIR="${BURGUNDY_TDLIB_WORK:-$ROOT_DIR/.tdlib-work}"
-OUTPUT_DIR="${BURGUNDY_TDLIB_OUTPUT:-$ROOT_DIR/app/build/generated/tdlib}"
+WORK_DIR="${BURGUNDY_TDLIB_WORK:-$ROOT_DIR/.tdlib-cache/work}"
+OUTPUT_DIR="${BURGUNDY_TDLIB_OUTPUT:-$ROOT_DIR/.tdlib-cache/output}"
 TD_REPO="$WORK_DIR/td"
 NDK_VERSION="28.2.13676358"
 ANDROID_API="26"
@@ -67,8 +67,19 @@ LIB64="$ANDROID_DIR/tdlib/libs/arm64-v8a/libtdjsonjava.so"
 JAVA_WRAPPER="$ANDROID_DIR/tdlib/java/org/drinkless/tdlib/JsonClient.java"
 if [[ ! -s "$LIB32" || ! -s "$LIB64" || ! -s "$JAVA_WRAPPER" ]]; then
   echo "[Burgundy] Compiling TDLib JSONJava for API $ANDROID_API ($ABIS)..."
-  ./build-tdlib.sh "$SDK_DIR" "$NDK_VERSION" "third-party/openssl" "c++_static" "JSONJava" "$ANDROID_API" "$ABIS"
+  CFLAGS="${CFLAGS:+$CFLAGS }-Oz -flto -ffunction-sections -fdata-sections -fomit-frame-pointer" \
+  CXXFLAGS="${CXXFLAGS:+$CXXFLAGS }-Oz -flto -ffunction-sections -fdata-sections -fomit-frame-pointer" \
+  LDFLAGS="${LDFLAGS:+$LDFLAGS }-flto -Wl,--gc-sections -Wl,--strip-all" \
+    ./build-tdlib.sh "$SDK_DIR" "$NDK_VERSION" "third-party/openssl" "c++_static" "JSONJava" "$ANDROID_API" "$ABIS"
 fi
+
+LLVM_STRIP="$(find "$SDK_DIR/ndk/$NDK_VERSION/toolchains/llvm/prebuilt" -type f -name llvm-strip -print -quit)"
+if [[ -z "$LLVM_STRIP" ]]; then
+  echo "Could not find the NDK llvm-strip binary." >&2
+  exit 4
+fi
+"$LLVM_STRIP" --strip-debug "$LIB32"
+"$LLVM_STRIP" --strip-debug "$LIB64"
 
 mkdir -p "$OUTPUT_DIR/java/org/drinkless/tdlib" \
          "$OUTPUT_DIR/jniLibs/armeabi-v7a" \

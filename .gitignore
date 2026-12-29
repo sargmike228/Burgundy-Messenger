@@ -1,5 +1,6 @@
 .gradle/
 build/
+.tdlib-cache/
 local.properties
 secrets.properties
 keystore.properties
