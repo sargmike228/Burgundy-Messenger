@@ -1,0 +1,7 @@
+{
+  "@type": "messageUpgradedGift",
+  "origin": {
+    "@type": "upgradedGiftOriginUpgrade",
+    "gift_message_id": 765
+  }
+}

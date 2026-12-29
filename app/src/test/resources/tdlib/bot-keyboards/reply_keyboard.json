@@ -1,0 +1,1 @@
+{"@type":"replyMarkupShowKeyboard","rows":[[{"text":"Catalog","type":{"@type":"keyboardButtonTypeText"}}],[{"text":"Orders","type":{"@type":"keyboardButtonTypeText"}},{"text":"Support","type":{"@type":"keyboardButtonTypeText"}}]],"input_field_placeholder":"Choose an action"}

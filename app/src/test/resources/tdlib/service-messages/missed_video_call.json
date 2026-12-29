@@ -1,0 +1,6 @@
+{
+  "@type": "messageCall",
+  "is_video": true,
+  "duration": 0,
+  "discard_reason": { "@type": "callDiscardReasonMissed" }
+}

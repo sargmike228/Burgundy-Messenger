@@ -1,0 +1,8 @@
+{
+  "@type": "messageChecklistTasksAdded",
+  "checklist_message_id": 502,
+  "tasks": [
+    {"id": 4, "text": {"text": "Review release notes"}},
+    {"id": 5, "text": {"text": "Publish build"}}
+  ]
+}

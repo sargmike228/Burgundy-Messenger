@@ -1,0 +1,6 @@
+{
+  "@type": "messageUpgradedGift",
+  "origin": {
+    "@type": "upgradedGiftOriginTransfer"
+  }
+}

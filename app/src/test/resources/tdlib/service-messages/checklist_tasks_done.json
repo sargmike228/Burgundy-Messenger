@@ -1,0 +1,6 @@
+{
+  "@type": "messageChecklistTasksDone",
+  "checklist_message_id": 501,
+  "marked_as_done_task_ids": [1, 2],
+  "marked_as_not_done_task_ids": [3]
+}

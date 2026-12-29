@@ -1,0 +1,11 @@
+{
+  "@type": "messageGroupCall",
+  "is_active": false,
+  "was_missed": true,
+  "is_video": true,
+  "duration": 61,
+  "other_participant_ids": [
+    { "@type": "messageSenderUser", "user_id": 1001 },
+    { "@type": "messageSenderUser", "user_id": 1002 }
+  ]
+}
