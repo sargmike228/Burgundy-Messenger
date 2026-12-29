@@ -12,16 +12,35 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import com.burgundy.messenger.BurgundyApp;
 import com.burgundy.messenger.model.ChatItem;
+import com.burgundy.messenger.model.ChatDraft;
+import com.burgundy.messenger.model.ChatDraftMapper;
+import com.burgundy.messenger.model.ChatFolderItem;
 import com.burgundy.messenger.model.ChatMemberItem;
+import com.burgundy.messenger.model.BotKeyboard;
+import com.burgundy.messenger.model.BotCommandsData;
+import com.burgundy.messenger.model.BotCommandsMapper;
 import com.burgundy.messenger.model.MessageItem;
+import com.burgundy.messenger.model.PollData;
+import com.burgundy.messenger.model.MessageContentDescriptor;
+import com.burgundy.messenger.model.ServiceMessageDescriptor;
+import com.burgundy.messenger.model.MessageCapabilities;
+import com.burgundy.messenger.model.MessageReactionMapper;
 import com.burgundy.messenger.model.SessionItem;
 import com.burgundy.messenger.model.StickerItem;
 import com.burgundy.messenger.model.StoryItem;
 import com.burgundy.messenger.model.ForumTopicItem;
+import com.burgundy.messenger.model.ForumTopicMapper;
+import com.burgundy.messenger.model.ForumTopicsCursor;
 import com.burgundy.messenger.model.TextEntity;
+import com.burgundy.messenger.model.TextEntityMapper;
 import com.burgundy.messenger.model.UserItem;
+import com.burgundy.messenger.model.CallHistoryItem;
+import com.burgundy.messenger.model.MessageSearchResult;
+import com.burgundy.messenger.model.PollVoterItem;
+import com.burgundy.messenger.core.tdlib.TdLibRequestManager;
+import com.burgundy.messenger.core.tdlib.TdLibErrorMapper;
+import com.burgundy.messenger.core.tdlib.TdLibUpdateDispatcher;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -32,6 +51,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
@@ -49,6 +69,9 @@ public final class TdLibManager {
         void onAuthStep(AuthStep step, String detail);
         void onAuthError(String message);
         void onChats(List<ChatItem> chats);
+        default void onChatFolders(List<ChatFolderItem> folders) {}
+        default void onChatFolders(List<ChatFolderItem> folders, int mainChatListPosition,
+                                   boolean tagsEnabled) { onChatFolders(folders); }
         void onMessages(long chatId, List<MessageItem> messages);
         void onOlderMessages(long chatId, List<MessageItem> messages);
         void onMessagesDeleted(long chatId, List<Long> messageIds);
@@ -56,41 +79,140 @@ public final class TdLibManager {
         void onProfilePhotoUpdated(String path);
         void onChatOpened(ChatItem chat);
         void onFileDownloaded(int fileId, String path);
+        default void onFileDownloadProgress(int fileId, long downloadedBytes, long totalBytes,
+                                            boolean downloading, boolean completed) {}
+        default void onFileDownloadFailed(int fileId) {}
+        default void onChatAvatarDownloaded(long chatId, int fileId, String path) {}
         void onChatAction(long chatId, String action);
+        default void onChatTopicAction(long chatId, int forumTopicId, String action) {
+            onChatAction(chatId, action);
+        }
+        default void onChatPresence(long chatId, String presence) {}
         void onMessageScheduled(long chatId, String text, long replyToMessageId);
         void onActiveSessions(List<SessionItem> sessions);
         void onInviteLink(String inviteLink);
         void onPublicChatsFound(List<ChatItem> chats);
         void onContactsFound(List<UserItem> users);
+        default void onCallHistory(List<CallHistoryItem> calls, boolean missedOnly) {}
+        default void onCallHistoryPage(List<CallHistoryItem> calls, boolean missedOnly,
+                                       boolean append, boolean hasMore) {
+            onCallHistory(calls, missedOnly);
+        }
+        default void onMessageSearchResults(List<MessageSearchResult> results, String query,
+                                            boolean append, boolean hasMore) {}
         void onUserBio(long userId, String bio);
+        default void onUserProfile(UserItem user) {}
         void onChatMembers(List<ChatMemberItem> members);
         void onStickers(List<StickerItem> stickers);
         void onStories(long chatId, List<StoryItem> stories);
         void onForumTopics(long chatId, List<ForumTopicItem> topics);
+        default void onForumTopicsPage(long chatId, List<ForumTopicItem> topics,
+                                       boolean appendedPage, boolean hasMore) {
+            onForumTopics(chatId, topics);
+        }
+        default void onForumTopicsLoadError(long chatId, String message, boolean appendedPage) {}
+        default void onForumTopicInfo(long chatId, ForumTopicItem topic) {}
         void onBlockedUsers(List<UserItem> users);
-        void onBotKeyboard(long chatId, long messageId, List<String> labels,
-                           List<String> payloads, List<String> types);
+        /** Legacy callback retained for source compatibility; the renderer no longer uses it. */
+        default void onBotKeyboard(long chatId, long messageId, List<String> labels,
+                                   List<String> payloads, List<String> types) {}
+        /** Called when the chat-level Reply Keyboard changes. */
+        default void onBotReplyKeyboard(long chatId, BotKeyboard keyboard) {}
+        default void onBotCommands(long chatId, long botUserId, BotCommandsData commands) {}
+        /** Live message updates are merged by id instead of reloading the whole history. */
+        default void onNewMessage(long chatId, MessageItem message) {}
+        default void onMessageUpdated(long chatId, MessageItem message) {}
+        default void onChatReadOutbox(long chatId, long lastReadOutboxMessageId) {}
+        default void onBotCallbackAnswer(String text, boolean showAlert) {}
+        default void onBotCallbackFinished(String requestToken) {}
     }
 
     private final Context app;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final AtomicLong ids = new AtomicLong(1);
-    private final Map<String, RequestCallback> pending = new ConcurrentHashMap<>();
+    private final TdLibRequestManager requests;
+    private final TdLibUpdateDispatcher updateDispatcher;
+    private static final int CHAT_PAGE_SIZE = 100;
     private final Map<Integer, Boolean> pendingFileDownloads = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> pendingContactAvatarDownloads = new ConcurrentHashMap<>();
+    private final Map<Integer, Set<Long>> pendingChatAvatarDownloads = new ConcurrentHashMap<>();
+    private final Set<Integer> activeChatAvatarDownloads = ConcurrentHashMap.newKeySet();
+    private final Map<Long, UserItem> contactUserCache = new ConcurrentHashMap<>();
+    private final Map<Long, Integer> botInfoVersions = new ConcurrentHashMap<>();
+    private final Set<String> botCommandRequestsInProgress = ConcurrentHashMap.newKeySet();
+    private final Set<Long> chatBotCommandLoadsInProgress = ConcurrentHashMap.newKeySet();
+    private final Map<Long, AtomicLong> groupBotCommandGenerations = new ConcurrentHashMap<>();
+    private volatile List<Long> visibleContactOrder = Collections.emptyList();
+    private final AtomicLong contactQueryGeneration = new AtomicLong();
+    private volatile boolean callHistoryVisible;
+    private volatile boolean callHistoryMissedOnly;
+    private final Object callHistoryLock = new Object();
+    private volatile long callHistoryGeneration;
+    private String callHistoryNextOffset = "";
+    private boolean callHistoryLoading;
+    private boolean callHistoryHasMore;
+    private final Object messageSearchLock = new Object();
+    private volatile boolean messageSearchVisible;
+    private volatile long messageSearchGeneration;
+    private volatile String messageSearchQuery = "";
+    private String messageSearchNextOffset = "";
+    private boolean messageSearchLoading;
+    private boolean messageSearchHasMore;
     private final Map<Integer, Long> notificationChatIds = new ConcurrentHashMap<>();
+    private final Map<String, Integer> loadedChatListLimits = new ConcurrentHashMap<>();
+    private final java.util.Set<Long> chatRefreshesInProgress = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> messageRefreshesInProgress = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> forumTopicRefreshesInProgress = ConcurrentHashMap.newKeySet();
+    private final Map<Long, ForumTopicPageState> forumTopicPages = new ConcurrentHashMap<>();
+    private final java.util.Set<String> initializedChatLists = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> exhaustedChatLists = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> chatListLoadsInProgress = ConcurrentHashMap.newKeySet();
+    private final Map<Integer, Integer> loadedFolderChatLimits = new ConcurrentHashMap<>();
+    private final java.util.Set<Integer> initializedFolderChatLists = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<Integer> exhaustedFolderChatLists = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<Integer> folderChatLoadsInProgress = ConcurrentHashMap.newKeySet();
+    private final LinkedHashMap<Integer, ChatFolderItem> chatFolders = new LinkedHashMap<>();
     private final LinkedHashMap<Long, JSONObject> chatObjects = new LinkedHashMap<>();
+    private volatile int mainChatListPosition;
+    private volatile boolean chatFolderTagsEnabled;
     private volatile Listener listener;
     private volatile boolean started;
     private volatile AuthStep lastAuthStep = AuthStep.CONNECTING;
     private volatile String lastAuthDetail = "";
     private volatile int clientId = -1;
     private volatile long selectedChatId;
+    private volatile int selectedForumTopicId;
+    private volatile boolean selectedForumTopicClosed;
+    private volatile long observedForumTopicsChatId;
     private volatile long selfUserId;
     private Thread receiver;
 
     private interface RequestCallback { void onResult(JSONObject object); }
 
-    private TdLibManager(Context context) { app = context.getApplicationContext(); }
+    private static final class ForumTopicPageState {
+        final ForumTopicsCursor cursor = new ForumTopicsCursor();
+        boolean loading;
+        final LinkedHashMap<Long, ForumTopicItem> topics = new LinkedHashMap<>();
+    }
+
+    public interface FolderMutationCallback { void onComplete(boolean success, String error); }
+    public interface MessagePropertiesCallback { void onResult(MessageCapabilities properties); }
+    public interface MessageReactionsCallback { void onResult(List<String> emojiReactions); }
+    public interface MessageIdCallback { void onResult(long messageId); }
+    public interface ActionResultCallback { void onResult(boolean success); }
+    public interface PollVotersCallback { void onResult(int totalCount, List<PollVoterItem> voters, String error); }
+
+    private TdLibManager(Context context) {
+        app = context.getApplicationContext();
+        requests = new TdLibRequestManager(JsonClient::send, (function, message, cause) -> {
+            if (cause != null) Log.w(TAG, "TDLib request failed: " + function, cause);
+            String userMessage = "Request timed out".equals(message)
+                    ? "Запрос к Telegram выполняется слишком долго. Проверьте соединение и повторите действие."
+                    : "Не удалось выполнить запрос к Telegram (" + function + ")";
+            postError(userMessage);
+        });
+        updateDispatcher = new TdLibUpdateDispatcher();
+        registerUpdateHandlers();
+    }
     public static TdLibManager get(Context context) {
         if (instance == null) synchronized (TdLibManager.class) {
             if (instance == null) instance = new TdLibManager(context);
@@ -108,9 +230,15 @@ public final class TdLibManager {
                 if (step == AuthStep.READY) {
                     loadChats();
                     loadProfile();
+                    publishChatFolders();
                 }
             });
         }
+    }
+
+    /** Detaches an Activity only if it is still the active listener after a configuration change. */
+    public void clearListener(Listener expected) {
+        if (listener == expected) listener = null;
     }
 
     public synchronized void start() {
@@ -135,9 +263,7 @@ public final class TdLibManager {
                 if (raw == null || raw.isEmpty()) continue;
                 JSONObject data = new JSONObject(raw);
                 if (data.has("@extra")) {
-                    String extra = String.valueOf(data.opt("@extra"));
-                    RequestCallback callback = pending.remove(extra);
-                    if (callback != null) callback.onResult(data);
+                    requests.onResponse(data);
                     if ("error".equals(data.optString("@type"))) handleError(data);
                 } else {
                     handleUpdate(data);
@@ -149,136 +275,455 @@ public final class TdLibManager {
         }
     }
 
+    private void registerUpdateHandlers() {
+        updateDispatcher.register(update -> handleAuthState(update.optJSONObject("authorization_state")),
+                "updateAuthorizationState");
+        updateDispatcher.register(update -> upsertChat(update.optJSONObject("chat")),
+                "updateNewChat");
+        updateDispatcher.register(this::handleChatLastMessageUpdate, "updateChatLastMessage");
+        updateDispatcher.register(this::handleChatTitleUpdate, "updateChatTitle");
+        updateDispatcher.register(update -> refreshChat(update.optLong("chat_id")),
+                "updateChatPosition", "updateChatAddedToList", "updateChatRemovedFromList");
+        updateDispatcher.register(this::handleChatReadInboxUpdate, "updateChatReadInbox");
+        updateDispatcher.register(this::handleChatReadOutboxUpdate, "updateChatReadOutbox");
+        updateDispatcher.register(this::handleUnreadCounterUpdate,
+                "updateChatUnreadMentionCount", "updateChatUnreadReactionCount");
+        updateDispatcher.register(this::handleNewMessageUpdate, "updateNewMessage");
+        updateDispatcher.register(this::handleUserChatActionUpdate,
+                "updateChatAction", "updateUserChatAction");
+        updateDispatcher.register(this::handleForumTopicUpdate, "updateForumTopic");
+        updateDispatcher.register(this::handleNotificationGroupUpdate, "updateNotificationGroup");
+        updateDispatcher.register(this::handleNotificationUpdate, "updateNotification");
+        updateDispatcher.register(this::handleFileUpdate, "updateFile");
+        updateDispatcher.register(this::handleDeleteMessagesUpdate, "updateDeleteMessages");
+        updateDispatcher.register(this::handleMessageSendStateUpdate,
+                "updateMessageSendSucceeded", "updateMessageSendFailed");
+        updateDispatcher.register(this::handleMessageRefreshUpdate,
+                "updateMessageContent", "updateMessageEdited", "updateMessageInteractionInfo",
+                "updateMessageReactions", "updateMessageReaction", "updateMessageSendAcknowledged",
+                "updateMessageIsPinned");
+        updateDispatcher.register(this::handleMessageMentionReadUpdate, "updateMessageMentionRead");
+        updateDispatcher.register(this::handleChatReplyMarkupUpdate, "updateChatReplyMarkup");
+        updateDispatcher.register(this::handleChatRefreshUpdate,
+                "updateChatIsMarkedAsUnread", "updateChatDraftMessage",
+                "updateChatNotificationSettings", "updateChatPhoto", "updateChatDescription",
+                "updateChatPermissions", "updateChatMember", "updateChatHasProtectedContent",
+                "updateChatIsTranslatable", "updateChatAvailableReactions", "updateChatActionBar",
+                "updateChatActiveStories", "updateChatVideoChat", "updateChatViewAsTopics");
+        updateDispatcher.register(this::handleChatScheduledMessagesUpdate,
+                "updateChatHasScheduledMessages");
+        updateDispatcher.register(this::handleChatOnlineMemberCountUpdate,
+                "updateChatOnlineMemberCount");
+        updateDispatcher.register(this::handleUserUpdate, "updateUser");
+        updateDispatcher.register(this::handleUserStatusUpdate, "updateUserStatus");
+        updateDispatcher.register(this::handleUserFullInfoUpdate, "updateUserFullInfo");
+        updateDispatcher.register(this::handleGroupFullInfoUpdate,
+                "updateBasicGroupFullInfo", "updateSupergroupFullInfo");
+        updateDispatcher.register(this::handleChatFoldersUpdateAndPublish, "updateChatFolders");
+        updateDispatcher.freeze();
+    }
+
     private void handleUpdate(JSONObject update) throws Exception {
-        String type = update.optString("@type");
-        if ("updateAuthorizationState".equals(type)) {
-            handleAuthState(update.optJSONObject("authorization_state"));
-        } else if ("updateNewChat".equals(type)) {
-            upsertChat(update.optJSONObject("chat"));
-        } else if ("updateChatLastMessage".equals(type)) {
-            long id = update.optLong("chat_id");
-            JSONObject chat;
-            synchronized (this) {
-                chat = chatObjects.get(id);
-                if (chat != null) {
-                    chat.put("last_message", update.optJSONObject("last_message"));
-                    chat.put("positions", update.optJSONArray("positions"));
-                }
-            }
+        if (!updateDispatcher.dispatch(update)) {
+            String type = update == null ? "<null>" : update.optString("@type", "<unknown>");
+            Log.d(TAG, "Ignoring unsupported TDLib update: " + type);
+        }
+    }
+
+    private void handleChatLastMessageUpdate(JSONObject update) throws Exception {
+        long id = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(id);
             if (chat != null) {
-                upsertChat(chat);
-            } else refreshChat(id);
-        } else if ("updateChatTitle".equals(type)) {
-            long id = update.optLong("chat_id");
-            JSONObject chat;
-            synchronized (this) {
-                chat = chatObjects.get(id);
-                if (chat != null) chat.put("title", update.optString("title"));
+                if (update.has("last_message")) {
+                    JSONObject lastMessage = update.optJSONObject("last_message");
+                    chat.put("last_message", lastMessage == null ? JSONObject.NULL : lastMessage);
+                }
+                JSONArray positions = update.optJSONArray("positions");
+                if (positions != null) chat.put("positions", positions);
             }
-            if (chat != null) publishChats();
-            else refreshChat(id);
-        } else if ("updateChatPosition".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            refreshChat(chatId);
-        } else if ("updateChatReadInbox".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            JSONObject chat;
-            synchronized (this) {
-                chat = chatObjects.get(chatId);
-                if (chat != null) {
-                    chat.put("unread_count", update.optInt("unread_count"));
-                    chat.put("last_read_inbox_message_id", update.optLong("last_read_inbox_message_id"));
+        }
+        if (chat != null) upsertChat(chat);
+        else refreshChat(id);
+    }
+
+    private void handleChatTitleUpdate(JSONObject update) throws Exception {
+        long id = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(id);
+            if (chat != null) chat.put("title", update.optString("title"));
+        }
+        if (chat != null) publishChats();
+        else refreshChat(id);
+    }
+
+    private void handleChatReadInboxUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) {
+                chat.put("unread_count", update.optInt("unread_count"));
+                chat.put("last_read_inbox_message_id", update.optLong("last_read_inbox_message_id"));
+            }
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+    }
+
+    private void handleChatReadOutboxUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        long lastRead = update.optLong("last_read_outbox_message_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) chat.put("last_read_outbox_message_id", lastRead);
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onChatReadOutbox(chatId, lastRead);
+        });
+    }
+
+    private void handleUnreadCounterUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) {
+                if ("updateChatUnreadMentionCount".equals(update.optString("@type"))) {
+                    chat.put("unread_mention_count", update.optInt("unread_mention_count"));
+                } else {
+                    chat.put("unread_reaction_count", update.optInt("unread_reaction_count"));
                 }
             }
-            if (chat != null) publishChats();
-            else refreshChat(chatId);
-        } else if ("updateChatReadOutbox".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            JSONObject chat;
-            synchronized (this) {
-                chat = chatObjects.get(chatId);
-                if (chat != null) {
-                    chat.put("last_read_outbox_message_id", update.optLong("last_read_outbox_message_id"));
-                }
-            }
-            if (chat != null) publishChats();
-            else refreshChat(chatId);
-            if (chatId == selectedChatId) loadHistory(chatId);
-        } else if ("updateChatUnreadMentionCount".equals(type) ||
-                "updateChatUnreadReactionCount".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            JSONObject chat;
-            synchronized (this) {
-                chat = chatObjects.get(chatId);
-                if (chat != null) {
-                    if ("updateChatUnreadMentionCount".equals(type)) {
-                        chat.put("unread_mention_count", update.optInt("unread_mention_count"));
-                    } else {
-                        chat.put("unread_reaction_count", update.optInt("unread_reaction_count"));
-                    }
-                }
-            }
-            if (chat != null) publishChats();
-            else refreshChat(chatId);
-        } else if ("updateNewMessage".equals(type)) {
-            JSONObject message = update.optJSONObject("message");
-            if (message != null) {
-                long chatId = message.optLong("chat_id");
-                if (chatId == selectedChatId) loadHistory(chatId);
-                refreshChat(chatId);
-            }
-        } else if ("updateUserChatAction".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            JSONObject sender = update.optJSONObject("sender_id");
-            if (sender != null && "messageSenderUser".equals(sender.optString("@type")) &&
-                    sender.optLong("user_id") == selfUserId) return;
-            JSONObject action = update.optJSONObject("action");
-            String actionType = action == null ? "" : action.optString("@type");
-            String label = chatActionLabel(actionType);
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+    }
+
+    private void handleNewMessageUpdate(JSONObject update) throws Exception {
+        JSONObject message = update.optJSONObject("message");
+        if (message == null) return;
+        long chatId = message.optLong("chat_id");
+        MessageItem item = parseMessage(message);
+        if (chatId == selectedChatId
+                && (selectedForumTopicId == 0 || item.forumTopicId == selectedForumTopicId)) {
             main.post(() -> {
                 Listener l = listener;
-                if (l != null) l.onChatAction(chatId, label);
+                if (l != null) l.onNewMessage(chatId, item);
             });
-        } else if ("updateNotificationGroup".equals(type)) {
-            int groupId = update.optInt("notification_group_id");
-            long chatId = update.optLong("chat_id");
-            if (chatId != 0) notificationChatIds.put(groupId, chatId);
-        } else if ("updateNotification".equals(type)) {
-            JSONObject notification = update.optJSONObject("notification");
-            JSONObject notificationType = notification == null ? null : notification.optJSONObject("type");
-            if (notificationType != null && "notificationTypeNewMessage".equals(notificationType.optString("@type"))) {
-                JSONObject message = notificationType.optJSONObject("message");
-                if (message != null) {
-                    long chatId = message.optLong("chat_id",
-                            notificationChatIds.getOrDefault(update.optInt("notification_group_id"), 0L));
-                    JSONObject content = message.optJSONObject("content");
-                    String body = messageText(content);
-                    JSONObject chat = getChatSnapshot(chatId);
-                    String title = chat == null ? "Новое сообщение" : chat.optString("title", "Новое сообщение");
-                    if (chatId != selectedChatId) {
-                        BurgundyApp.showMessageNotification(app, chatId, title,
-                                body.isEmpty() ? "Вложение" : body,
-                                notification.optBoolean("is_silent"));
-                    }
+        }
+        JSONObject content = message.optJSONObject("content");
+        if (callHistoryVisible && content != null && "messageCall".equals(content.optString("@type"))) {
+            loadCallHistory(callHistoryMissedOnly);
+        }
+        refreshChat(chatId);
+    }
+
+    private void handleUserChatActionUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject sender = update.optJSONObject("sender_id");
+        if (sender != null && "messageSenderUser".equals(sender.optString("@type"))
+                && sender.optLong("user_id") == selfUserId) return;
+        JSONObject action = update.optJSONObject("action");
+        String actionType = action == null ? "" : action.optString("@type");
+        String label = chatActionLabel(actionType);
+        JSONObject topic = update.optJSONObject("topic_id");
+        int topicId = topic == null || !"messageTopicForum".equals(topic.optString("@type"))
+                ? 0 : Math.max(0, topic.optInt("forum_topic_id"));
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onChatTopicAction(chatId, topicId, label);
+        });
+    }
+
+    private void handleForumTopicUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        int topicId = Math.max(0, update.optInt("forum_topic_id"));
+        if (chatId <= 0 || topicId <= 0) return;
+        if (chatId == observedForumTopicsChatId) getForumTopics(chatId);
+        if (chatId == selectedChatId && topicId == selectedForumTopicId) {
+            getForumTopic(chatId, topicId);
+        }
+    }
+
+    private void handleNotificationGroupUpdate(JSONObject update) throws Exception {
+        int groupId = update.optInt("notification_group_id");
+        long chatId = update.optLong("chat_id");
+        if (chatId != 0) notificationChatIds.put(groupId, chatId);
+    }
+
+    private void handleNotificationUpdate(JSONObject update) throws Exception {
+        JSONObject notification = update.optJSONObject("notification");
+        JSONObject notificationType = notification == null ? null : notification.optJSONObject("type");
+        if (notificationType == null
+                || !"notificationTypeNewMessage".equals(notificationType.optString("@type"))) return;
+        JSONObject message = notificationType.optJSONObject("message");
+        if (message == null) return;
+        long chatId = message.optLong("chat_id",
+                notificationChatIds.getOrDefault(update.optInt("notification_group_id"), 0L));
+        JSONObject content = message.optJSONObject("content");
+        String body = messageText(content);
+        JSONObject chat = getChatSnapshot(chatId);
+        String title = chat == null ? "Новое сообщение" : chat.optString("title", "Новое сообщение");
+        if (chatId != selectedChatId) {
+            BurgundyApp.showMessageNotification(app, chatId, title,
+                    body.isEmpty() ? "Вложение" : body, notification.optBoolean("is_silent"));
+        }
+    }
+
+    private void handleFileUpdate(JSONObject update) throws Exception {
+        JSONObject file = update.optJSONObject("file");
+        if (file != null) {
+            reportFileProgress(file);
+            reportDownloadedFile(file);
+            reportContactAvatarDownloaded(file);
+            reportChatAvatarDownloaded(file);
+        }
+    }
+
+    private void reportFileProgress(JSONObject file) {
+        int fileId = file.optInt("id");
+        if (!pendingFileDownloads.containsKey(fileId)) return;
+        JSONObject local = file.optJSONObject("local");
+        if (local == null) return;
+        long downloaded = local.optLong("downloaded_prefix_size");
+        long total = file.optLong("size");
+        boolean active = local.optBoolean("is_downloading_active");
+        boolean completed = local.optBoolean("is_downloading_completed");
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onFileDownloadProgress(fileId, downloaded, total, active, completed);
+        });
+    }
+
+    private void handleDeleteMessagesUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONArray deletedIds = update.optJSONArray("message_ids");
+        List<Long> ids = new ArrayList<>();
+        if (deletedIds != null) {
+            for (int i = 0; i < deletedIds.length(); i++) ids.add(deletedIds.optLong(i));
+        }
+        main.post(() -> { Listener l = listener; if (l != null) l.onMessagesDeleted(chatId, ids); });
+        if (chatId == selectedChatId && chatId != 0) {
+            loadHistory(chatId, selectedForumTopicId, 0);
+        }
+    }
+
+    private void handleMessageSendStateUpdate(JSONObject update) throws Exception {
+        JSONObject message = update.optJSONObject("message");
+        if (message != null) publishMessageUpdated(message);
+        long chatId = message == null ? update.optLong("chat_id", selectedChatId)
+                : message.optLong("chat_id", selectedChatId);
+        if (chatId != 0) refreshChat(chatId);
+    }
+
+    private void handleMessageRefreshUpdate(JSONObject update) throws Exception {
+        refreshMessage(update.optLong("chat_id"), update.optLong("message_id"));
+    }
+
+    private void handleMessageMentionReadUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        long messageId = update.optLong("message_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) chat.put("unread_mention_count", update.optInt("unread_mention_count"));
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+        if (chatId != 0 && messageId != 0) refreshMessage(chatId, messageId);
+    }
+
+    private void handleChatReplyMarkupUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject markupMessage = update.optJSONObject("reply_markup_message");
+        BotKeyboard keyboard = BotKeyboard.fromMessage(markupMessage);
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onBotReplyKeyboard(chatId, keyboard);
+        });
+    }
+
+    private void handleChatRefreshUpdate(JSONObject update) throws Exception {
+        refreshChat(update.optLong("chat_id"));
+    }
+
+    private void handleChatScheduledMessagesUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) chat.put("has_scheduled_messages", update.optBoolean("has_scheduled_messages"));
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+    }
+
+    private void handleChatOnlineMemberCountUpdate(JSONObject update) throws Exception {
+        long chatId = update.optLong("chat_id");
+        JSONObject chat;
+        synchronized (this) {
+            chat = chatObjects.get(chatId);
+            if (chat != null) chat.put("online_member_count", Math.max(0, update.optInt("online_member_count")));
+        }
+        if (chat != null) publishChats();
+        else refreshChat(chatId);
+    }
+
+    private void handleUserFullInfoUpdate(JSONObject update) throws Exception {
+        long userId = update.optLong("user_id");
+        JSONObject fullInfo = update.optJSONObject("user_full_info");
+        if (userId <= 0 || fullInfo == null) return;
+        JSONObject bio = fullInfo.optJSONObject("bio");
+        String text = bio == null ? "" : bio.optString("text", "");
+        JSONObject botInfo = fullInfo.optJSONObject("bot_info");
+        BotCommandsData botCommands = botInfo == null ? null
+                : BotCommandsMapper.fromUserFullInfo(userId, fullInfo);
+        List<Long> privateChatIds = botCommands == null
+                ? Collections.emptyList() : findPrivateChatIdsForUser(userId);
+        main.post(() -> {
+            Listener l = listener;
+            if (l == null) return;
+            l.onUserBio(userId, text);
+            if (botCommands != null) {
+                for (Long chatId : privateChatIds) l.onBotCommands(chatId, userId, botCommands);
+            }
+        });
+    }
+
+    private void handleUserUpdate(JSONObject update) throws Exception {
+        JSONObject user = update.optJSONObject("user");
+        if (user == null) return;
+        long userId = user.optLong("id");
+        if (userId == selfUserId) loadProfile();
+        UserItem cached = contactUserCache.get(userId);
+        if (cached != null) {
+            UserItem updated = userItemFromTdlib(user);
+            contactUserCache.put(userId, updated);
+            requestContactAvatarIfNeeded(updated);
+            publishVisibleContactSnapshot();
+        }
+        if (user.optBoolean("is_bot")) {
+            int version = user.optInt("bot_info_version", 0);
+            Integer previous = botInfoVersions.put(userId, version);
+            if (previous != null && previous != version) {
+                for (Long chatId : findPrivateChatIdsForUser(userId)) {
+                    getBotCommands(chatId, userId);
                 }
             }
-        } else if ("updateFile".equals(type)) {
-            JSONObject file = update.optJSONObject("file");
-            if (file != null) reportDownloadedFile(file);
-        } else if ("updateDeleteMessages".equals(type)) {
-            long chatId = update.optLong("chat_id");
-            JSONArray deletedIds = update.optJSONArray("message_ids");
-            List<Long> ids = new ArrayList<>();
-            if (deletedIds != null) {
-                for (int i = 0; i < deletedIds.length(); i++) ids.add(deletedIds.optLong(i));
+        } else {
+            Integer previousBotVersion = botInfoVersions.remove(userId);
+            if (previousBotVersion != null) {
+                BotCommandsData cleared = new BotCommandsData(userId,
+                        Collections.emptyList(), "", "", "");
+                for (Long chatId : findPrivateChatIdsForUser(userId)) {
+                    main.post(() -> {
+                        Listener l = listener;
+                        if (l != null) l.onBotCommands(chatId, userId, cleared);
+                    });
+                }
             }
-            main.post(() -> { Listener l = listener; if (l != null) l.onMessagesDeleted(chatId, ids); });
-            if (chatId == selectedChatId && chatId != 0) loadHistory(chatId);
-        } else if ("updateMessageSendSucceeded".equals(type) || "updateMessageContent".equals(type) ||
-                "updateMessageSendFailed".equals(type) || "updateMessageInteractionInfo".equals(type)) {
-            long chatId = update.optLong("chat_id", selectedChatId);
-            if (chatId == selectedChatId && chatId != 0) loadHistory(chatId);
         }
+    }
+
+    private List<Long> findPrivateChatIdsForUser(long userId) {
+        List<Long> result = new ArrayList<>();
+        synchronized (this) {
+            for (JSONObject chat : chatObjects.values()) {
+                JSONObject type = chat.optJSONObject("type");
+                if (type != null && "chatTypePrivate".equals(type.optString("@type"))
+                        && type.optLong("user_id") == userId) result.add(chat.optLong("id"));
+            }
+        }
+        return result;
+    }
+
+    private void handleGroupFullInfoUpdate(JSONObject update) throws Exception {
+        String updateType = update.optString("@type");
+        boolean basicGroup = "updateBasicGroupFullInfo".equals(updateType);
+        long groupId = basicGroup ? update.optLong("basic_group_id") : update.optLong("supergroup_id");
+        JSONObject fullInfo = update.optJSONObject(basicGroup
+                ? "basic_group_full_info" : "supergroup_full_info");
+        if (groupId <= 0) return;
+        List<Long> affectedChats = new ArrayList<>();
+        synchronized (this) {
+            for (JSONObject chat : chatObjects.values()) {
+                JSONObject type = chat.optJSONObject("type");
+                if (type == null) continue;
+                boolean matches = basicGroup
+                        ? "chatTypeBasicGroup".equals(type.optString("@type"))
+                            && type.optLong("basic_group_id") == groupId
+                        : "chatTypeSupergroup".equals(type.optString("@type"))
+                            && type.optLong("supergroup_id") == groupId;
+                if (matches) affectedChats.add(chat.optLong("id"));
+            }
+        }
+        for (Long chatId : affectedChats) {
+            // Updates already contain the new full-info snapshot. Consume it
+            // directly instead of requesting the entire object again.
+            if (fullInfo != null) publishGroupBotCommands(chatId, fullInfo);
+            else getChatBotCommands(chatId);
+        }
+    }
+
+    private void handleUserStatusUpdate(JSONObject update) throws Exception {
+        long userId = update.optLong("user_id");
+        if (userId <= 0) return;
+        JSONObject status = update.optJSONObject("status");
+        String statusText = userStatusText(status);
+        String type = status == null ? "" : status.optString("@type");
+        UserItem cached = contactUserCache.get(userId);
+        if (cached != null) {
+            UserItem updated = cached.withStatus(statusText, "userStatusOnline".equals(type));
+            contactUserCache.put(userId, updated);
+            publishVisibleContactSnapshot();
+        }
+        List<Long> matchingChatIds = new ArrayList<>();
+        synchronized (this) {
+            for (JSONObject chat : chatObjects.values()) {
+                JSONObject chatType = chat.optJSONObject("type");
+                if (chatType != null && "chatTypePrivate".equals(chatType.optString("@type"))
+                        && chatType.optLong("user_id") == userId) {
+                    matchingChatIds.add(chat.optLong("id"));
+                }
+            }
+        }
+        for (Long chatId : matchingChatIds) {
+            final long targetChatId = chatId;
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onChatPresence(targetChatId, statusText);
+            });
+        }
+    }
+
+    /** Requests the current server-visible presence for a private-chat header. */
+    public void getPrivateChatStatus(long chatId, long userId) {
+        if (chatId == 0 || userId <= 0) return;
+        request("getUser", object("user_id", userId), user -> {
+            if (!"user".equals(user.optString("@type"))) return;
+            JSONObject status = user.optJSONObject("status");
+            String statusText = userStatusText(status);
+            if (user.optBoolean("is_bot")) {
+                botInfoVersions.put(userId, user.optInt("bot_info_version", 0));
+                getBotCommands(chatId, userId);
+            }
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onChatPresence(chatId, statusText);
+            });
+        });
+    }
+
+    private void handleChatFoldersUpdateAndPublish(JSONObject update) throws Exception {
+        handleChatFoldersUpdate(update);
+        publishChats();
     }
 
     private void handleAuthState(JSONObject state) throws Exception {
@@ -298,7 +743,7 @@ public final class TdLibManager {
                         "use_file_database", true,
                         "use_chat_info_database", true,
                         "use_message_database", true,
-                        "use_secret_chats", false,
+                        "use_secret_chats", true,
                         "api_id", TelegramConfig.API_ID,
                         "api_hash", TelegramConfig.API_HASH,
                         "system_language_code", Locale.getDefault().toLanguageTag(),
@@ -353,26 +798,84 @@ public final class TdLibManager {
     }
 
     private void loadChatsFromList(String listType) {
+        if (initializedChatLists.contains(listType)) {
+            fetchLoadedChats(listType, loadedChatListLimits.getOrDefault(listType, CHAT_PAGE_SIZE));
+            return;
+        }
+        loadChatsPage(listType, false);
+    }
+
+    /** Requests the next TDLib page for the selected official chat list. */
+    public void loadMoreChats(boolean archive) {
+        String listType = archive ? "chatListArchive" : "chatListMain";
+        if (!initializedChatLists.contains(listType)) {
+            loadChatsPage(listType, false);
+            return;
+        }
+        loadChatsPage(listType, true);
+    }
+
+    private void loadChatsPage(String listType, boolean loadMore) {
+        if (exhaustedChatLists.contains(listType) || !chatListLoadsInProgress.add(listType)) return;
+        int currentLimit = loadedChatListLimits.getOrDefault(listType, CHAT_PAGE_SIZE);
+        int requestedLimit = loadMore ? currentLimit + CHAT_PAGE_SIZE : Math.max(currentLimit, CHAT_PAGE_SIZE);
         JSONObject chatList = object("@type", listType);
-        request("loadChats", object("chat_list", chatList, "limit", 100), result -> {
-            request("getChats", object("chat_list", chatList, "limit", 100), response -> {
-                if ("chats".equals(response.optString("@type"))) {
-                    JSONArray chats = response.optJSONArray("chat_ids");
-                    if (chats == null) chats = response.optJSONArray("chats");
-                    if (chats != null) for (int i = 0; i < chats.length(); i++) {
-                        Object value = chats.opt(i);
-                        if (value instanceof JSONObject) upsertChat((JSONObject) value);
-                        else if (value instanceof Number) refreshChat(((Number) value).longValue());
-                    }
-                    publishChats();
+
+        Runnable fetch = () -> {
+            int limit = loadedChatListLimits.getOrDefault(listType, CHAT_PAGE_SIZE);
+            fetchLoadedChats(listType, limit, () -> chatListLoadsInProgress.remove(listType));
+        };
+
+        if (!initializedChatLists.contains(listType) || loadMore) {
+            request("loadChats", object("chat_list", chatList, "limit", CHAT_PAGE_SIZE), result -> {
+                boolean noMore = "error".equals(result.optString("@type")) && result.optInt("code") == 404;
+                if (noMore) {
+                    exhaustedChatLists.add(listType);
+                } else if ("error".equals(result.optString("@type"))) {
+                    chatListLoadsInProgress.remove(listType);
+                    return;
+                } else {
+                    loadedChatListLimits.put(listType, requestedLimit);
                 }
+                initializedChatLists.add(listType);
+                fetch.run();
             });
+        } else {
+            fetch.run();
+        }
+    }
+
+    private void fetchLoadedChats(String listType, int limit) {
+        fetchLoadedChats(listType, limit, null);
+    }
+
+    private void fetchLoadedChats(String listType, int limit, Runnable completion) {
+        JSONObject chatList = object("@type", listType);
+        request("getChats", object("chat_list", chatList, "limit", Math.max(CHAT_PAGE_SIZE, limit)), response -> {
+            if ("chats".equals(response.optString("@type"))) {
+                JSONArray chatIds = response.optJSONArray("chat_ids");
+                if (chatIds == null) chatIds = response.optJSONArray("chats");
+                if (chatIds != null) {
+                    for (int i = 0; i < chatIds.length(); i++) {
+                        Object value = chatIds.opt(i);
+                        if (value instanceof JSONObject) upsertChat((JSONObject) value);
+                        else if (value instanceof Number) {
+                            long chatId = ((Number) value).longValue();
+                            if (getChatSnapshot(chatId) == null) refreshChat(chatId);
+                        }
+                    }
+                }
+                publishChats();
+            }
+            if (completion != null) completion.run();
         });
     }
 
     private synchronized void upsertChat(JSONObject chat) {
         if (chat == null) return;
-        chatObjects.put(chat.optLong("id"), chat);
+        long chatId = chat.optLong("id");
+        chatRefreshesInProgress.remove(chatId);
+        chatObjects.put(chatId, chat);
         publishChats();
     }
 
@@ -395,8 +898,9 @@ public final class TdLibManager {
     }
 
     private void refreshChat(long chatId) {
-        if (chatId == 0) return;
+        if (chatId == 0 || !chatRefreshesInProgress.add(chatId)) return;
         request("getChat", object("chat_id", chatId), response -> {
+            chatRefreshesInProgress.remove(chatId);
             if ("chat".equals(response.optString("@type"))) upsertChat(response);
         });
     }
@@ -404,39 +908,247 @@ public final class TdLibManager {
     private void publishChats() {
         List<ChatItem> items = new ArrayList<>();
         synchronized (this) {
-            for (JSONObject chat : chatObjects.values()) {
-                JSONObject last = chat.optJSONObject("last_message");
-                String preview = last == null ? "" : messageText(last.optJSONObject("content"));
-                String time = last == null ? "" : formatTime(last.optLong("date"));
-                items.add(toChatItem(chat));
-            }
+            for (JSONObject chat : chatObjects.values()) items.add(toChatItem(chat));
         }
-        Collections.sort(items, Comparator.comparing((ChatItem item) -> item.pinned).reversed()
-                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.lastMessageDate).reversed()));
+        // TDLib orders chat positions by (position.order, chat.id), descending.
+        // Keep archive as a separate list, then preserve the server's ordering within each list.
+        Collections.sort(items, Comparator.comparing((ChatItem item) -> item.archived)
+                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.positionOrder).reversed())
+                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.id).reversed()));
         main.post(() -> { Listener l = listener; if (l != null) l.onChats(items); });
     }
 
-    public void openChat(long chatId) {
-        selectedChatId = chatId;
-        request("openChat", object("chat_id", chatId), null);
-        loadHistory(chatId);
+    private void handleChatFoldersUpdate(JSONObject update) {
+        JSONArray infos = update.optJSONArray("chat_folders");
+        if (infos == null) return;
+        List<Integer> ids = new ArrayList<>();
+        synchronized (this) {
+            mainChatListPosition = Math.max(0, update.optInt("main_chat_list_position"));
+            chatFolderTagsEnabled = update.optBoolean("are_tags_enabled");
+            chatFolders.clear();
+            for (int i = 0; i < infos.length(); i++) {
+                JSONObject info = infos.optJSONObject(i);
+                ChatFolderItem item = ChatFolderItem.fromTdlib(info, false);
+                if (item == null || item.id <= 0) continue;
+                chatFolders.put(item.id, item);
+                ids.add(item.id);
+            }
+        }
+        publishChatFolders();
+        for (Integer id : ids) loadChatFolder(id);
     }
+
+    public void loadChatFolderChats(int folderId) {
+        if (folderId <= 0) return;
+        if (initializedFolderChatLists.contains(folderId)) {
+            fetchFolderChats(folderId, loadedFolderChatLimits.getOrDefault(folderId, CHAT_PAGE_SIZE), null);
+        } else {
+            loadFolderChatPage(folderId, false);
+        }
+    }
+
+    public void loadMoreChatsInFolder(int folderId) {
+        if (folderId <= 0 || !initializedFolderChatLists.contains(folderId)) return;
+        loadFolderChatPage(folderId, true);
+    }
+
+    private void loadFolderChatPage(int folderId, boolean loadMore) {
+        if (exhaustedFolderChatLists.contains(folderId) || !folderChatLoadsInProgress.add(folderId)) return;
+        int currentLimit = loadedFolderChatLimits.getOrDefault(folderId, CHAT_PAGE_SIZE);
+        int targetLimit = loadMore ? currentLimit + CHAT_PAGE_SIZE : Math.max(currentLimit, CHAT_PAGE_SIZE);
+        JSONObject chatList = object("@type", "chatListFolder", "chat_folder_id", folderId);
+        request("loadChats", object("chat_list", chatList, "limit", CHAT_PAGE_SIZE), result -> {
+            boolean noMore = "error".equals(result.optString("@type")) && result.optInt("code") == 404;
+            if (noMore) exhaustedFolderChatLists.add(folderId);
+            else if ("error".equals(result.optString("@type"))) {
+                folderChatLoadsInProgress.remove(folderId);
+                return;
+            } else loadedFolderChatLimits.put(folderId, targetLimit);
+            initializedFolderChatLists.add(folderId);
+            fetchFolderChats(folderId, loadedFolderChatLimits.getOrDefault(folderId, CHAT_PAGE_SIZE),
+                    () -> folderChatLoadsInProgress.remove(folderId));
+        });
+    }
+
+    private void fetchFolderChats(int folderId, int limit, Runnable completion) {
+        JSONObject chatList = object("@type", "chatListFolder", "chat_folder_id", folderId);
+        request("getChats", object("chat_list", chatList, "limit", Math.max(CHAT_PAGE_SIZE, limit)), response -> {
+            if ("chats".equals(response.optString("@type"))) {
+                JSONArray chatIds = response.optJSONArray("chat_ids");
+                if (chatIds == null) chatIds = response.optJSONArray("chats");
+                if (chatIds != null) for (int i = 0; i < chatIds.length(); i++) {
+                    Object value = chatIds.opt(i);
+                    if (value instanceof JSONObject) upsertChat((JSONObject) value);
+                    else if (value instanceof Number) {
+                        long chatId = ((Number) value).longValue();
+                        if (getChatSnapshot(chatId) == null) refreshChat(chatId);
+                    }
+                }
+                publishChats();
+            }
+            if (completion != null) completion.run();
+        });
+    }
+
+    private void loadChatFolder(int folderId) {
+        if (folderId <= 0) return;
+        request("getChatFolder", object("chat_folder_id", folderId), response -> {
+            if (!"chatFolder".equals(response.optString("@type"))) return;
+            ChatFolderItem item = ChatFolderItem.fromTdlib(response, true, folderId);
+            if (item == null) return;
+            synchronized (this) { chatFolders.put(folderId, item); }
+            publishChatFolders();
+        });
+    }
+
+    private void publishChatFolders() {
+        List<ChatFolderItem> snapshot;
+        int mainPosition;
+        boolean tagsEnabled;
+        synchronized (this) {
+            snapshot = new ArrayList<>(chatFolders.values());
+            mainPosition = mainChatListPosition;
+            tagsEnabled = chatFolderTagsEnabled;
+        }
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onChatFolders(snapshot, mainPosition, tagsEnabled);
+        });
+    }
+
+    public void createChatFolder(String name, List<Long> includedChatIds) {
+        createChatFolder(name, includedChatIds, null);
+    }
+
+    public void createChatFolder(String name, List<Long> includedChatIds,
+                                 FolderMutationCallback callback) {
+        try {
+            JSONObject folder = ChatFolderItem.toTdlibFolder(name, includedChatIds,
+                    Collections.emptyList());
+            request("createChatFolder", object("folder", folder), response -> {
+                boolean success = "chatFolderInfo".equals(response.optString("@type"));
+                if (success) loadChatFolder(response.optInt("id"));
+                String error = success ? "" : response.optString("message", "Telegram не создал папку");
+                notifyFolderMutation(callback, success, error);
+            });
+        } catch (Exception error) {
+            String message = error.getMessage() == null ? "Не удалось подготовить папку" : error.getMessage();
+            postError(message);
+            notifyFolderMutation(callback, false, message);
+        }
+    }
+
+    private void notifyFolderMutation(FolderMutationCallback callback, boolean success, String error) {
+        if (callback == null) return;
+        main.post(() -> callback.onComplete(success, error == null ? "" : error));
+    }
+
+    public void editChatFolder(int folderId, String name, List<Long> includedChatIds) {
+        editChatFolder(folderId, name, includedChatIds, null);
+    }
+
+    public void editChatFolder(int folderId, String name, List<Long> includedChatIds,
+                               FolderMutationCallback callback) {
+        if (folderId <= 0) {
+            notifyFolderMutation(callback, false, "Неверный идентификатор папки");
+            return;
+        }
+        try {
+            ChatFolderItem previous;
+            synchronized (this) { previous = chatFolders.get(folderId); }
+            JSONObject folder = ChatFolderItem.toTdlibFolder(name, includedChatIds, previous);
+            request("editChatFolder", object("chat_folder_id", folderId, "folder", folder), response -> {
+                boolean success = "chatFolderInfo".equals(response.optString("@type"));
+                if (success) loadChatFolder(folderId);
+                notifyFolderMutation(callback, success,
+                        success ? "" : response.optString("message", "Telegram не обновил папку"));
+            });
+        } catch (Exception error) {
+            String message = error.getMessage() == null ? "Не удалось подготовить папку" : error.getMessage();
+            postError(message);
+            notifyFolderMutation(callback, false, message);
+        }
+    }
+
+    public void deleteChatFolder(int folderId) {
+        if (folderId <= 0) return;
+        request("deleteChatFolder", object("chat_folder_id", folderId,
+                "leave_chat_ids", new JSONArray()), response -> {
+            if ("ok".equals(response.optString("@type"))) {
+                synchronized (this) { chatFolders.remove(folderId); }
+                publishChatFolders();
+            }
+        });
+    }
+
+    public void reorderChatFolders(List<Integer> folderIds, int mainChatListPosition) {
+        JSONArray ids = new JSONArray();
+        if (folderIds != null) for (Integer id : folderIds) if (id != null && id > 0) ids.put(id);
+        request("reorderChatFolders", object("chat_folder_ids", ids,
+                "main_chat_list_position", Math.max(0, mainChatListPosition)), null);
+    }
+
+    public void openChat(long chatId) {
+        openChat(chatId, 0, 0);
+    }
+
+    public void openChat(long chatId, long fromMessageId) {
+        openChat(chatId, 0, fromMessageId);
+    }
+
+    public void openChat(long chatId, int forumTopicId, long fromMessageId) {
+        if (chatId == 0) return;
+        selectedChatId = chatId;
+        selectedForumTopicId = Math.max(0, forumTopicId);
+        selectedForumTopicClosed = false;
+        request("openChat", object("chat_id", chatId), null);
+        loadHistory(chatId, selectedForumTopicId, Math.max(0, fromMessageId));
+        if (selectedForumTopicId > 0) getForumTopic(chatId, selectedForumTopicId);
+    }
+
     public void closeChat(long chatId) {
-        if (selectedChatId == chatId) selectedChatId = 0;
-        cancelChatTyping(chatId);
+        closeChat(chatId, selectedForumTopicId);
+    }
+
+    public void closeChat(long chatId, int forumTopicId) {
+        if (selectedChatId == chatId && selectedForumTopicId == Math.max(0, forumTopicId)) {
+            selectedChatId = 0;
+            selectedForumTopicId = 0;
+            selectedForumTopicClosed = false;
+        }
+        cancelChatTyping(chatId, forumTopicId);
         request("closeChat", object("chat_id", chatId), null);
     }
 
+    private int selectedTopicForChat(long chatId) {
+        return selectedChatId == chatId ? selectedForumTopicId : 0;
+    }
+
     public void sendChatTyping(long chatId) {
+        sendChatTyping(chatId, selectedTopicForChat(chatId));
+    }
+
+    public void sendChatTyping(long chatId, int forumTopicId) {
         if (chatId == 0) return;
-        request("sendChatAction", object("chat_id", chatId, "message_thread_id", JSONObject.NULL,
+        request("sendChatAction", object("chat_id", chatId,
+                "topic_id", forumTopicId > 0
+                        ? object("@type", "messageTopicForum", "forum_topic_id", forumTopicId)
+                        : JSONObject.NULL,
+                "business_connection_id", "",
                 "action", object("@type", "chatActionTyping")), null);
     }
 
     public void cancelChatTyping(long chatId) {
+        cancelChatTyping(chatId, selectedTopicForChat(chatId));
+    }
+
+    public void cancelChatTyping(long chatId, int forumTopicId) {
         if (chatId == 0) return;
-        request("sendChatAction", object("chat_id", chatId, "message_thread_id", JSONObject.NULL,
-                "action", object("@type", "chatActionCancel")), null);
+        request("sendChatAction", object("chat_id", chatId,
+                "topic_id", forumTopicId > 0
+                        ? object("@type", "messageTopicForum", "forum_topic_id", forumTopicId)
+                        : JSONObject.NULL,
+                "business_connection_id", "", "action", JSONObject.NULL), null);
     }
 
     private static String chatActionLabel(String actionType) {
@@ -452,10 +1164,24 @@ public final class TdLibManager {
             default: return "";
         }
     }
-    private void loadHistory(long chatId) {
-        request("getChatHistory", object("chat_id", chatId, "from_message_id", 0,
-                "offset", 0, "limit", 60, "only_local", false), response -> {
+
+    private void loadHistory(long chatId) { loadHistory(chatId, 0, 0); }
+
+    private void loadHistory(long chatId, long fromMessageId) {
+        loadHistory(chatId, 0, fromMessageId);
+    }
+
+    private void loadHistory(long chatId, int forumTopicId, long fromMessageId) {
+        String function = forumTopicId > 0 ? "getForumTopicHistory" : "getChatHistory";
+        JSONObject parameters = forumTopicId > 0
+                ? object("chat_id", chatId, "forum_topic_id", forumTopicId,
+                        "from_message_id", fromMessageId, "offset", 0, "limit", 60)
+                : object("chat_id", chatId, "from_message_id", fromMessageId,
+                        "offset", 0, "limit", 60, "only_local", false);
+        request(function, parameters, response -> {
             if (!"messages".equals(response.optString("@type"))) return;
+            // A response for a previously selected topic must never replace the current topic window.
+            if (selectedChatId != chatId || selectedForumTopicId != forumTopicId) return;
             JSONArray messageIds = new JSONArray();
             JSONArray receivedMessages = response.optJSONArray("messages");
             if (receivedMessages != null) {
@@ -469,17 +1195,34 @@ public final class TdLibManager {
                         "force_read", false, "source", JSONObject.NULL), null);
             }
             List<MessageItem> items = parseMessages(response);
-            main.post(() -> { Listener l = listener; if (l != null) l.onMessages(chatId, items); });
+            main.post(() -> {
+                if (selectedChatId != chatId || selectedForumTopicId != forumTopicId) return;
+                Listener l = listener;
+                if (l != null) l.onMessages(chatId, items);
+            });
         });
     }
 
     public void loadOlderMessages(long chatId, long fromMessageId) {
+        loadOlderMessages(chatId, selectedTopicForChat(chatId), fromMessageId);
+    }
+
+    public void loadOlderMessages(long chatId, int forumTopicId, long fromMessageId) {
         if (chatId == 0 || fromMessageId == 0) return;
-        request("getChatHistory", object("chat_id", chatId, "from_message_id", fromMessageId,
-                "offset", 0, "limit", 60, "only_local", false), response -> {
+        String function = forumTopicId > 0 ? "getForumTopicHistory" : "getChatHistory";
+        JSONObject parameters = forumTopicId > 0
+                ? object("chat_id", chatId, "forum_topic_id", forumTopicId,
+                        "from_message_id", fromMessageId, "offset", 0, "limit", 60)
+                : object("chat_id", chatId, "from_message_id", fromMessageId,
+                        "offset", 0, "limit", 60, "only_local", false);
+        request(function, parameters, response -> {
             List<MessageItem> items = "messages".equals(response.optString("@type"))
                     ? parseMessages(response) : new ArrayList<>();
-            main.post(() -> { Listener l = listener; if (l != null) l.onOlderMessages(chatId, items); });
+            main.post(() -> {
+                if (selectedChatId != chatId || selectedForumTopicId != forumTopicId) return;
+                Listener l = listener;
+                if (l != null) l.onOlderMessages(chatId, items);
+            });
         });
     }
 
@@ -494,25 +1237,83 @@ public final class TdLibManager {
         return items;
     }
 
+    /**
+     * Stores a server-synchronized text draft through TDLib. A null draft removes it.
+     * The caller should debounce edits; this method deliberately sends one request per call.
+     */
+    public void setChatDraftMessage(long chatId, String text, long replyToMessageId) {
+        setChatDraftMessage(chatId, selectedTopicForChat(chatId), text, replyToMessageId);
+    }
+
+    public void setChatDraftMessage(long chatId, int forumTopicId, String text, long replyToMessageId) {
+        if (chatId == 0) return;
+        String value = text == null ? "" : text;
+        if (value.trim().isEmpty()) {
+            clearChatDraftMessage(chatId, forumTopicId);
+            return;
+        }
+        JSONObject replyTo = replyToMessageId > 0
+                ? object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
+                        "quote", JSONObject.NULL, "checklist_task_id", 0)
+                : JSONObject.NULL;
+        JSONObject inputText = object("@type", "inputMessageText",
+                "text", buildFormattedText(value),
+                "link_preview_options", JSONObject.NULL,
+                "clear_draft", false);
+        JSONObject draft = object("@type", "draftMessage",
+                "reply_to", replyTo,
+                "date", (int) (System.currentTimeMillis() / 1000L),
+                "input_message_text", inputText,
+                "effect_id", 0,
+                "suggested_post_info", JSONObject.NULL);
+        request("setChatDraftMessage", object("chat_id", chatId,
+                "topic_id", forumTopicId > 0
+                        ? object("@type", "messageTopicForum", "forum_topic_id", forumTopicId)
+                        : JSONObject.NULL,
+                "draft_message", draft), null);
+    }
+
+    public void clearChatDraftMessage(long chatId) {
+        clearChatDraftMessage(chatId, selectedTopicForChat(chatId));
+    }
+
+    public void clearChatDraftMessage(long chatId, int forumTopicId) {
+        if (chatId <= 0) return;
+        request("setChatDraftMessage", object("chat_id", chatId,
+                "topic_id", forumTopicId > 0
+                        ? object("@type", "messageTopicForum", "forum_topic_id", forumTopicId)
+                        : JSONObject.NULL,
+                "draft_message", JSONObject.NULL), null);
+    }
+
     public void sendText(long chatId, String text) {
         sendTextReply(chatId, text, 0);
     }
 
     public void sendTextReply(long chatId, String text, long replyToMessageId) {
+        sendTextReply(chatId, selectedTopicForChat(chatId), text, replyToMessageId);
+    }
+
+    public void sendTextReply(long chatId, int forumTopicId, String text, long replyToMessageId) {
         JSONObject formatted = buildFormattedText(text);
         JSONObject content = object("@type", "inputMessageText", "text", formatted,
                 "link_preview_options", JSONObject.NULL, "clear_draft", true);
-        sendContent(chatId, content, replyToMessageId);
+        sendContent(chatId, forumTopicId, content, replyToMessageId, 0, "");
     }
 
     public void sendTextScheduled(long chatId, String text, long replyToMessageId, long sendDate) {
+        sendTextScheduled(chatId, selectedTopicForChat(chatId), text, replyToMessageId, sendDate);
+    }
+
+    public void sendTextScheduled(long chatId, int forumTopicId, String text,
+                                  long replyToMessageId, long sendDate) {
         if (sendDate <= System.currentTimeMillis() / 1000L) {
             postError("Время отправки должно быть в будущем");
             return;
         }
         JSONObject content = object("@type", "inputMessageText", "text", buildFormattedText(text),
                 "link_preview_options", JSONObject.NULL, "clear_draft", true);
-        sendContent(chatId, content, replyToMessageId, sendDate, text);
+        sendContent(chatId, forumTopicId, content, replyToMessageId, sendDate, text);
     }
 
     public void forwardMessages(long toChatId, long fromChatId, List<Long> messageIds) {
@@ -609,6 +1410,11 @@ public final class TdLibManager {
     }
 
     public void sendLocation(long chatId, double latitude, double longitude, float accuracy) {
+        sendLocation(chatId, latitude, longitude, accuracy, 0);
+    }
+
+    public void sendLocation(long chatId, double latitude, double longitude, float accuracy,
+                             long replyToMessageId) {
         if (chatId == 0) return;
         JSONObject location = object("@type", "location",
                 "latitude", latitude, "longitude", longitude,
@@ -621,7 +1427,7 @@ public final class TdLibManager {
                 "heading", 0,
                 "proximity_alert_radius", 0,
                 "self_destruct_type", JSONObject.NULL);
-        sendContent(chatId, content, 0);
+        sendContent(chatId, content, replyToMessageId);
     }
 
     public void searchStickers(String emoji) {
@@ -645,41 +1451,165 @@ public final class TdLibManager {
         sendContent(chatId, content, 0);
     }
 
-    public void getForumTopics(long chatId) {
-        if (chatId == 0) return;
-        request("getForumTopics", object("chat_id", chatId,
-                "query", "", "offset_date", 0, "offset_message_id", 0,
-                "offset_forum_topic_id", 0, "limit", 100,
-                "exclude_closed", false, "exclude_open", false,
-                "icon_custom_emoji_id", 0), response -> {
-            JSONArray values = response.optJSONArray("topics");
-            List<ForumTopicItem> topics = new ArrayList<>();
-            if (values != null) for (int i = 0; i < values.length(); i++) {
-                JSONObject topic = values.optJSONObject(i);
-                if (topic == null) continue;
-                JSONObject info = topic.optJSONObject("info");
-                if (info == null) info = topic;
-                topics.add(new ForumTopicItem(info.optLong("forum_topic_id",
-                                info.optLong("topic_id")),
-                        info.optString("name"),
-                        info.optBoolean("is_closed"),
-                        topic.optJSONObject("last_message") == null ? 0
-                                : topic.optJSONObject("last_message").optLong("date")));
+    public void observeForumTopics(long chatId) {
+        if (chatId <= 0) return;
+        observedForumTopicsChatId = chatId;
+        getForumTopics(chatId);
+    }
+
+    public void stopObservingForumTopics(long chatId) {
+        if (observedForumTopicsChatId == chatId) {
+            observedForumTopicsChatId = 0;
+            forumTopicPages.remove(chatId);
+        }
+    }
+
+    /** Loads one authoritative topic snapshot without opening the topic picker UI. */
+    public void getForumTopic(long chatId, int forumTopicId) {
+        if (chatId <= 0 || forumTopicId <= 0) return;
+        String key = chatId + ":" + forumTopicId;
+        if (!forumTopicRefreshesInProgress.add(key)) return;
+        request("getForumTopic", object("chat_id", chatId,
+                "forum_topic_id", forumTopicId), response -> {
+            forumTopicRefreshesInProgress.remove(key);
+            if (!"forumTopic".equals(response.optString("@type"))) return;
+            ForumTopicItem topic = ForumTopicMapper.fromTopic(response);
+            if (topic == null) return;
+            if (selectedChatId == chatId && selectedForumTopicId == forumTopicId) {
+                selectedForumTopicClosed = topic.isClosed;
             }
             main.post(() -> {
                 Listener l = listener;
-                if (l != null) l.onForumTopics(chatId, topics);
+                if (l != null) l.onForumTopicInfo(chatId, topic);
+            });
+        });
+    }
+
+    /** Starts a fresh TDLib topic-list snapshot from the server's first page. */
+    public void getForumTopics(long chatId) {
+        if (chatId <= 0) return;
+        ForumTopicPageState state = new ForumTopicPageState();
+        synchronized (state) { state.loading = true; }
+        forumTopicPages.put(chatId, state);
+        requestForumTopicsPage(chatId, state, false);
+    }
+
+    /** Loads the next page using TDLib's next_offset_* cursor; repeated requests are deduplicated. */
+    public void loadMoreForumTopics(long chatId) {
+        if (chatId <= 0 || observedForumTopicsChatId != chatId) return;
+        ForumTopicPageState state = forumTopicPages.get(chatId);
+        if (state == null) {
+            getForumTopics(chatId);
+            return;
+        }
+        synchronized (state) {
+            if (state.loading || !state.cursor.hasMore()) return;
+            state.loading = true;
+        }
+        requestForumTopicsPage(chatId, state, true);
+    }
+
+    private void requestForumTopicsPage(long chatId, ForumTopicPageState state, boolean append) {
+        final int offsetDate;
+        final long offsetMessageId;
+        final int offsetTopicId;
+        synchronized (state) {
+            offsetDate = state.cursor.getOffsetDate();
+            offsetMessageId = state.cursor.getOffsetMessageId();
+            offsetTopicId = state.cursor.getOffsetForumTopicId();
+        }
+        request("getForumTopics", object("chat_id", chatId, "query", "",
+                "offset_date", offsetDate, "offset_message_id", offsetMessageId,
+                "offset_forum_topic_id", offsetTopicId, "limit", 100), response -> {
+            if (forumTopicPages.get(chatId) != state) return;
+            if (!"forumTopics".equals(response.optString("@type"))) {
+                synchronized (state) { state.loading = false; }
+                String errorText = response.optString("message");
+                if (errorText.isEmpty()) errorText = "Не удалось загрузить темы форума";
+                final String message = errorText;
+                if (observedForumTopicsChatId == chatId) main.post(() -> {
+                    if (observedForumTopicsChatId != chatId || forumTopicPages.get(chatId) != state) return;
+                    Listener l = listener;
+                    if (l != null) l.onForumTopicsLoadError(chatId, message, append);
+                });
+                return;
+            }
+            List<ForumTopicItem> page = ForumTopicMapper.fromResponse(response);
+            int nextDate = response.optInt("next_offset_date");
+            long nextMessageId = response.optLong("next_offset_message_id");
+            int nextTopicId = response.optInt("next_offset_forum_topic_id");
+            List<ForumTopicItem> snapshot;
+            boolean hasMore;
+            synchronized (state) {
+                for (ForumTopicItem topic : page) state.topics.put(topic.id, topic);
+                hasMore = state.cursor.advance(nextDate, nextMessageId, nextTopicId,
+                        !page.isEmpty());
+                state.loading = false;
+                snapshot = new ArrayList<>(state.topics.values());
+                ForumTopicMapper.sortServerOrder(snapshot);
+            }
+            if (observedForumTopicsChatId != chatId) return;
+            main.post(() -> {
+                if (observedForumTopicsChatId != chatId || forumTopicPages.get(chatId) != state) return;
+                Listener l = listener;
+                if (l != null) l.onForumTopicsPage(chatId, snapshot, append, hasMore);
             });
         });
     }
 
     public void createForumTopic(long chatId, String name) {
-        if (chatId == 0 || name == null || name.trim().isEmpty()) return;
+        if (chatId <= 0 || name == null || name.trim().isEmpty()) return;
+        String normalized = name.trim();
+        if (normalized.length() > 128) {
+            postError("Название темы не должно превышать 128 символов");
+            return;
+        }
         request("createForumTopic", object("chat_id", chatId,
-                "name", name.trim(),
+                "name", normalized, "is_name_implicit", false,
                 "icon", object("@type", "forumTopicIcon",
-                        "color", 0x6FB9F0, "custom_emoji_id", 0),
-                "is_name_implicit", false), null);
+                        "color", 0x6FB9F0, "custom_emoji_id", 0)), response -> {
+            if ("forumTopicInfo".equals(response.optString("@type"))) {
+                getForumTopics(chatId);
+            }
+        });
+    }
+
+    public void editForumTopic(long chatId, int forumTopicId, String name) {
+        if (chatId <= 0 || forumTopicId <= 0 || name == null) return;
+        String normalized = name.trim();
+        if (normalized.isEmpty() || normalized.length() > 128) {
+            postError("Название темы должно содержать от 1 до 128 символов");
+            return;
+        }
+        request("editForumTopic", object("chat_id", chatId,
+                "forum_topic_id", forumTopicId, "name", normalized,
+                "edit_icon_custom_emoji", false, "icon_custom_emoji_id", 0), response -> {
+            if ("ok".equals(response.optString("@type"))) getForumTopics(chatId);
+        });
+    }
+
+    public void toggleForumTopicIsClosed(long chatId, int forumTopicId, boolean isClosed) {
+        if (chatId <= 0 || forumTopicId <= 0) return;
+        request("toggleForumTopicIsClosed", object("chat_id", chatId,
+                "forum_topic_id", forumTopicId, "is_closed", isClosed), response -> {
+            if ("ok".equals(response.optString("@type"))) getForumTopics(chatId);
+        });
+    }
+
+    public void toggleForumTopicIsPinned(long chatId, int forumTopicId, boolean isPinned) {
+        if (chatId <= 0 || forumTopicId <= 0) return;
+        request("toggleForumTopicIsPinned", object("chat_id", chatId,
+                "forum_topic_id", forumTopicId, "is_pinned", isPinned), response -> {
+            if ("ok".equals(response.optString("@type"))) getForumTopics(chatId);
+        });
+    }
+
+    public void deleteForumTopic(long chatId, int forumTopicId) {
+        if (chatId <= 0 || forumTopicId <= 0) return;
+        request("deleteForumTopic", object("chat_id", chatId,
+                "forum_topic_id", forumTopicId), response -> {
+            if ("ok".equals(response.optString("@type"))) getForumTopics(chatId);
+        });
     }
 
     public void getChatActiveStories(long chatId) {
@@ -781,8 +1711,36 @@ public final class TdLibManager {
         });
     }
 
+    private static String validatePollInput(long chatId, String question, List<String> options) {
+        if (chatId == 0) return "Не выбран чат для отправки опроса";
+        String cleanQuestion = question == null ? "" : question.trim();
+        if (cleanQuestion.isEmpty() || cleanQuestion.codePointCount(0, cleanQuestion.length()) > 300) {
+            return "Вопрос должен содержать от 1 до 300 символов";
+        }
+        if (options == null || options.size() < 2 || options.size() > 10) {
+            return "Опрос должен содержать от 2 до 10 вариантов";
+        }
+        for (String option : options) {
+            String clean = option == null ? "" : option.trim();
+            if (clean.isEmpty() || clean.codePointCount(0, clean.length()) > 100) {
+                return "Каждый вариант должен содержать от 1 до 100 символов";
+            }
+        }
+        return null;
+    }
+
     public void sendPoll(long chatId, String question, List<String> options, boolean anonymous,
                          boolean multipleAnswers) {
+        sendPoll(chatId, question, options, anonymous, multipleAnswers, 0);
+    }
+
+    public void sendPoll(long chatId, String question, List<String> options, boolean anonymous,
+                         boolean multipleAnswers, long replyToMessageId) {
+        String validationError = validatePollInput(chatId, question, options);
+        if (validationError != null) {
+            postError(validationError);
+            return;
+        }
         JSONArray pollOptions = new JSONArray();
         for (String option : options) {
             pollOptions.put(object("@type", "inputPollOption",
@@ -805,15 +1763,23 @@ public final class TdLibManager {
                 "open_period", 0,
                 "close_date", 0,
                 "is_closed", false);
-        sendContent(chatId, content, 0);
+        sendContent(chatId, content, replyToMessageId);
     }
 
     public void sendQuiz(long chatId, String question, List<String> options,
                          int correctOptionId, String explanation) {
-        if (chatId == 0 || question == null || question.trim().isEmpty()
-                || options == null || options.size() < 2
-                || correctOptionId < 0 || correctOptionId >= options.size()) {
-            postError("Для викторины нужны вопрос и хотя бы два варианта");
+        sendQuiz(chatId, question, options, correctOptionId, explanation, 0);
+    }
+
+    public void sendQuiz(long chatId, String question, List<String> options,
+                         int correctOptionId, String explanation, long replyToMessageId) {
+        String validationError = validatePollInput(chatId, question, options);
+        if (validationError != null) {
+            postError(validationError);
+            return;
+        }
+        if (correctOptionId < 0 || correctOptionId >= options.size()) {
+            postError("Номер правильного ответа не соответствует вариантам");
             return;
         }
         JSONArray pollOptions = new JSONArray();
@@ -840,25 +1806,35 @@ public final class TdLibManager {
                 "open_period", 0,
                 "close_date", 0,
                 "is_closed", false);
-        sendContent(chatId, content, 0);
+        sendContent(chatId, content, replyToMessageId);
     }
 
     private void sendContent(long chatId, JSONObject content) {
-        sendContent(chatId, content, 0);
+        sendContent(chatId, selectedTopicForChat(chatId), content, 0, 0, "");
     }
 
     private void sendContent(long chatId, JSONObject content, long replyToMessageId) {
-        sendContent(chatId, content, replyToMessageId, 0, "");
+        sendContent(chatId, selectedTopicForChat(chatId), content, replyToMessageId, 0, "");
     }
 
     private void sendContent(long chatId, JSONObject content, long replyToMessageId,
                              long sendDate, String scheduledText) {
-        Object reply = JSONObject.NULL;
+        sendContent(chatId, selectedTopicForChat(chatId), content, replyToMessageId, sendDate, scheduledText);
+    }
+
+    private void sendContent(long chatId, int forumTopicId, JSONObject content,
+                             long replyToMessageId, long sendDate, String scheduledText) {
+        if (chatId == selectedChatId && forumTopicId == selectedForumTopicId
+                && forumTopicId > 0 && selectedForumTopicClosed) {
+            postError("Эта тема форума закрыта. Отправка сообщений недоступна.");
+            return;
+        }
+        JSONObject reply = JSONObject.NULL;
         if (replyToMessageId > 0) {
             reply = object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
                     "quote", JSONObject.NULL, "checklist_task_id", 0, "poll_option_id", "");
         }
-        Object options = JSONObject.NULL;
+        JSONObject options = JSONObject.NULL;
         if (sendDate > 0) {
             options = object("@type", "messageSendOptions",
                     "suggested_post_info", JSONObject.NULL,
@@ -870,7 +1846,10 @@ public final class TdLibManager {
                             "send_date", sendDate),
                     "effect_id", 0, "sending_id", 0, "only_preview", false);
         }
-        request("sendMessage", object("chat_id", chatId, "topic_id", JSONObject.NULL,
+        request("sendMessage", object("chat_id", chatId,
+                "topic_id", forumTopicId > 0
+                        ? object("@type", "messageTopicForum", "forum_topic_id", forumTopicId)
+                        : JSONObject.NULL,
                 "reply_to", reply, "options", options,
                 "reply_markup", JSONObject.NULL, "input_message_content", content), sendDate > 0
                 ? response -> {
@@ -882,6 +1861,81 @@ public final class TdLibManager {
                     }
                 } : null);
     }
+
+    /** Returns the current server-authoritative action capabilities for a message. TDLib implements
+     * getMessageProperties as an offline query, so the result does not require a network round trip. */
+    public void getMessageProperties(long chatId, long messageId, MessagePropertiesCallback callback) {
+        if (callback == null) return;
+        if (chatId == 0 || messageId == 0) {
+            main.post(() -> callback.onResult(MessageCapabilities.none()));
+            return;
+        }
+        request("getMessageProperties", object("chat_id", chatId, "message_id", messageId), response -> {
+            MessageCapabilities properties = "messageProperties".equals(response.optString("@type"))
+                    ? MessageCapabilities.fromTdlib(response) : MessageCapabilities.none();
+            if ("error".equals(response.optString("@type"))) handleError(response);
+            main.post(() -> callback.onResult(properties));
+        });
+    }
+
+    /**
+     * Changes the completion state of one task in a Telegram checklist. TDLib validates
+     * permissions server-side; callers must first consult getMessageProperties.
+     */
+    public void markChecklistTask(long chatId, long messageId, int taskId,
+                                  boolean completed, ActionResultCallback callback) {
+        if (chatId == 0 || messageId == 0 || taskId <= 0) {
+            if (callback != null) main.post(() -> callback.onResult(false));
+            return;
+        }
+        JSONArray done = new JSONArray();
+        JSONArray notDone = new JSONArray();
+        (completed ? done : notDone).put(taskId);
+        request("markChecklistTasksAsDone", object("chat_id", chatId,
+                "message_id", messageId,
+                "marked_as_done_task_ids", done,
+                "marked_as_not_done_task_ids", notDone), response -> {
+            boolean success = "ok".equals(response.optString("@type"));
+            if (!success) handleError(response);
+            if (success) refreshMessage(chatId, messageId);
+            if (callback != null) main.post(() -> callback.onResult(success));
+        });
+    }
+
+    /**
+     * Resolves the non-bundled message associated with a service message. TDLib supports
+     * pinned messages, checklist updates, giveaway results, suggested-post events and
+     * several other service constructors through this dedicated function.
+     */
+    public void getRepliedMessageId(long chatId, long serviceMessageId, MessageIdCallback callback) {
+        if (callback == null) return;
+        if (chatId == 0 || serviceMessageId == 0) {
+            main.post(() -> callback.onResult(0));
+            return;
+        }
+        request("getRepliedMessage", object("chat_id", chatId, "message_id", serviceMessageId), response -> {
+            long targetId = "message".equals(response.optString("@type"))
+                    ? Math.max(0L, response.optLong("id")) : 0L;
+            main.post(() -> callback.onResult(targetId));
+        });
+    }
+
+    /** Loads only emoji reactions which TDLib says are currently available for this message. */
+    public void getMessageAvailableReactions(long chatId, long messageId,
+                                             MessageReactionsCallback callback) {
+        if (callback == null) return;
+        if (chatId == 0 || messageId == 0) {
+            main.post(() -> callback.onResult(Collections.emptyList()));
+            return;
+        }
+        request("getMessageAvailableReactions", object("chat_id", chatId,
+                "message_id", messageId, "row_size", 15), response -> {
+            List<String> reactions = MessageReactionMapper.availableEmoji(response);
+            if ("error".equals(response.optString("@type"))) handleError(response);
+            main.post(() -> callback.onResult(reactions));
+        });
+    }
+
 
     public void pinMessage(long chatId, long messageId) {
         request("pinChatMessage", object("chat_id", chatId, "message_id", messageId,
@@ -905,54 +1959,294 @@ public final class TdLibManager {
     }
 
     public void setPollAnswer(long chatId, long messageId, List<Integer> optionIds) {
+        setPollAnswer(chatId, messageId, optionIds, null);
+    }
+
+    /** Submits the real zero-based TDLib poll option indexes and reports the server result. */
+    public void setPollAnswer(long chatId, long messageId, List<Integer> optionIds,
+                              ActionResultCallback callback) {
         JSONArray selected = new JSONArray();
-        for (Integer optionId : optionIds) {
-            if (optionId != null && optionId >= 0) selected.put(optionId);
+        if (optionIds != null) {
+            java.util.LinkedHashSet<Integer> uniqueOptionIds = new java.util.LinkedHashSet<>();
+            for (Integer optionId : optionIds) {
+                if (optionId != null && optionId >= 0) uniqueOptionIds.add(optionId);
+            }
+            for (Integer optionId : uniqueOptionIds) selected.put(optionId);
         }
-        if (selected.length() == 0) {
-            postError("Выберите хотя бы один вариант ответа");
+        if (chatId == 0 || messageId == 0 || optionIds == null) {
+            if (callback != null) main.post(() -> callback.onResult(false));
+            else postError("Не удалось определить опрос");
             return;
         }
         request("setPollAnswer", object("chat_id", chatId, "message_id", messageId,
-                "option_ids", selected), null);
+                "option_ids", selected), response -> {
+            boolean success = "ok".equals(response.optString("@type"));
+            if (!success) handleError(response);
+            if (success) refreshMessage(chatId, messageId);
+            if (callback != null) main.post(() -> callback.onResult(success));
+        });
+    }
+
+    /** Loads a page of voters for a non-anonymous poll and resolves real TDLib sender names. */
+    public void getPollVoters(long chatId, long messageId, int optionId, int offset, int limit,
+                              PollVotersCallback callback) {
+        if (callback == null) return;
+        if (chatId == 0 || messageId == 0 || optionId < 0 || offset < 0 || limit <= 0) {
+            main.post(() -> callback.onResult(0, Collections.emptyList(), "Некорректный запрос списка участников"));
+            return;
+        }
+        int safeLimit = Math.min(50, limit);
+        request("getPollVoters", object("chat_id", chatId, "message_id", messageId,
+                "option_id", optionId, "offset", offset, "limit", safeLimit), response -> {
+            if (response == null || !"pollVoters".equals(response.optString("@type"))) {
+                String error = response == null ? "Не удалось получить список участников"
+                        : TdLibErrorMapper.map(response).userMessage;
+                if (response != null && "error".equals(response.optString("@type"))) handleError(response);
+                main.post(() -> callback.onResult(0, Collections.emptyList(), error));
+                return;
+            }
+            int totalCount = Math.max(0, response.optInt("total_count"));
+            JSONArray voters = response.optJSONArray("voters");
+            if (voters == null || voters.length() == 0) {
+                main.post(() -> callback.onResult(totalCount, Collections.emptyList(), ""));
+                return;
+            }
+            PollVoterItem[] ordered = new PollVoterItem[voters.length()];
+            AtomicInteger remaining = new AtomicInteger(voters.length());
+            for (int i = 0; i < voters.length(); i++) {
+                JSONObject voter = voters.optJSONObject(i);
+                JSONObject sender = voter == null ? null : voter.optJSONObject("voter_id");
+                long votedAt = voter == null ? 0 : voter.optLong("date");
+                String senderType = sender == null ? "" : sender.optString("@type");
+                boolean chatSender = "messageSenderChat".equals(senderType);
+                long senderId = sender == null ? 0 : sender.optLong(chatSender ? "chat_id" : "user_id");
+                final int index = i;
+                if (senderId <= 0 || (!chatSender && !"messageSenderUser".equals(senderType))) {
+                    ordered[index] = new PollVoterItem(senderId, "Участник", chatSender, votedAt);
+                    if (remaining.decrementAndGet() == 0) publishPollVoters(callback, totalCount, ordered);
+                    continue;
+                }
+                if (chatSender) {
+                    request("getChat", object("chat_id", senderId), chat -> {
+                        String title = chat != null && "chat".equals(chat.optString("@type"))
+                                ? chat.optString("title", "Чат") : "Чат";
+                        ordered[index] = new PollVoterItem(senderId, title, true, votedAt);
+                        if (remaining.decrementAndGet() == 0) publishPollVoters(callback, totalCount, ordered);
+                    });
+                } else {
+                    UserItem cached = contactUserCache.get(senderId);
+                    if (cached != null) {
+                        ordered[index] = new PollVoterItem(senderId, cached.name, false, votedAt);
+                        if (remaining.decrementAndGet() == 0) publishPollVoters(callback, totalCount, ordered);
+                    } else {
+                        request("getUser", object("user_id", senderId), user -> {
+                            String name = user != null && "user".equals(user.optString("@type"))
+                                    ? (user.optString("first_name") + " " + user.optString("last_name")).trim()
+                                    : "Пользователь";
+                            if (name.isEmpty()) name = "Пользователь";
+                            if (user != null && "user".equals(user.optString("@type"))) {
+                                UserItem parsed = userItemFromTdlib(user);
+                                contactUserCache.put(senderId, parsed);
+                                requestContactAvatarIfNeeded(parsed);
+                            }
+                            ordered[index] = new PollVoterItem(senderId, name, false, votedAt);
+                            if (remaining.decrementAndGet() == 0) publishPollVoters(callback, totalCount, ordered);
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    private void publishPollVoters(PollVotersCallback callback, int totalCount, PollVoterItem[] ordered) {
+        List<PollVoterItem> result = new ArrayList<>(ordered.length);
+        for (PollVoterItem voter : ordered) if (voter != null) result.add(voter);
+        main.post(() -> callback.onResult(totalCount, result, ""));
     }
 
     public void stopPoll(long chatId, long messageId) {
-        if (chatId == 0 || messageId == 0) return;
-        request("stopPoll", object("chat_id", chatId, "message_id", messageId,
-                "reply_markup", JSONObject.NULL), null);
+        stopPoll(chatId, messageId, null);
     }
 
-    public void getCallbackQueryAnswer(long chatId, long messageId, String data) {
+    /** Stops a poll and reports the server result; callers must gate this by can_be_edited. */
+    public void stopPoll(long chatId, long messageId, ActionResultCallback callback) {
+        if (chatId == 0 || messageId == 0) {
+            if (callback != null) main.post(() -> callback.onResult(false));
+            return;
+        }
+        request("stopPoll", object("chat_id", chatId, "message_id", messageId,
+                "reply_markup", JSONObject.NULL), response -> {
+            boolean success = "ok".equals(response.optString("@type"));
+            if (!success) handleError(response);
+            if (success) refreshMessage(chatId, messageId);
+            if (callback != null) main.post(() -> callback.onResult(success));
+        });
+    }
+
+    public void getCallbackQueryAnswer(long chatId, long messageId, String data, String requestToken) {
         if (chatId == 0 || messageId == 0 || data == null) return;
         request("getCallbackQueryAnswer", object("chat_id", chatId, "message_id", messageId,
-                        "payload", object("@type", "callbackQueryPayloadData",
-                                "data", data)),
+                        "payload", object("@type", "callbackQueryPayloadData", "data", data)),
                 response -> {
-                    if (!"callbackQueryAnswer".equals(response.optString("@type"))) return;
-                    String text = response.optString("text");
-                    String url = response.optString("url");
-                    if (!url.isEmpty()) {
+                    try {
+                        if (!"callbackQueryAnswer".equals(response.optString("@type"))) return;
+                        String text = response.optString("text");
+                        String url = response.optString("url");
+                        if (!url.isEmpty()) {
+                            main.post(() -> {
+                                try {
+                                    android.net.Uri uri = android.net.Uri.parse(url);
+                                    String scheme = uri.getScheme();
+                                    if (!("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme)
+                                            || "tg".equalsIgnoreCase(scheme))) {
+                                        postError("Ссылка от бота использует неподдерживаемый протокол");
+                                        return;
+                                    }
+                                    android.content.Intent intent =
+                                            new android.content.Intent(android.content.Intent.ACTION_VIEW, uri);
+                                    app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+                                } catch (Exception error) {
+                                    postError("Не удалось открыть ответ бота");
+                                }
+                            });
+                        } else if (!text.isEmpty()) {
+                            boolean showAlert = response.optBoolean("show_alert");
+                            main.post(() -> {
+                                Listener l = listener;
+                                if (l != null) l.onBotCallbackAnswer(text, showAlert);
+                            });
+                        }
+                    } finally {
                         main.post(() -> {
-                            try {
-                                android.content.Intent intent =
-                                        new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                                android.net.Uri.parse(url));
-                                app.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-                            } catch (Exception error) {
-                                postError("Не удалось открыть ответ бота");
-                            }
+                            Listener l = listener;
+                            if (l != null) l.onBotCallbackFinished(requestToken);
                         });
-                    } else if (!text.isEmpty()) {
-                        postError(text);
                     }
                 });
+    }
+
+    /** Starts a TDLib server-side search across main and archived cloud chats. */
+    public void searchMessages(String query) {
+        String clean = query == null ? "" : query.trim();
+        if (clean.isEmpty()) return;
+        final long generation;
+        synchronized (messageSearchLock) {
+            messageSearchVisible = true;
+            messageSearchQuery = clean;
+            generation = ++messageSearchGeneration;
+            messageSearchNextOffset = "";
+            messageSearchLoading = true;
+            messageSearchHasMore = false;
+        }
+        loadMessageSearchPage(clean, "", generation, false);
+    }
+
+    public void loadMoreMessageSearchResults() {
+        final long generation;
+        final String query;
+        final String offset;
+        synchronized (messageSearchLock) {
+            if (!messageSearchVisible || messageSearchLoading || !messageSearchHasMore
+                    || messageSearchNextOffset.isEmpty()) return;
+            generation = messageSearchGeneration;
+            query = messageSearchQuery;
+            offset = messageSearchNextOffset;
+            messageSearchLoading = true;
+        }
+        loadMessageSearchPage(query, offset, generation, true);
+    }
+
+    public void closeMessageSearch() {
+        synchronized (messageSearchLock) {
+            messageSearchVisible = false;
+            messageSearchGeneration++;
+            messageSearchLoading = false;
+            messageSearchNextOffset = "";
+            messageSearchHasMore = false;
+        }
+    }
+
+    private void loadMessageSearchPage(String query, String offset, long generation, boolean append) {
+        request("searchMessages", object("chat_list", JSONObject.NULL,
+                "query", query, "offset", offset, "limit", 50,
+                "filter", JSONObject.NULL, "chat_type_filter", JSONObject.NULL,
+                "min_date", 0, "max_date", 0), response -> {
+            if (!"foundMessages".equals(response.optString("@type"))) {
+                synchronized (messageSearchLock) {
+                    if (generation == messageSearchGeneration) messageSearchLoading = false;
+                }
+                if ("error".equals(response.optString("@type"))) handleError(response);
+                return;
+            }
+            JSONArray messages = response.optJSONArray("messages");
+            List<MessageSearchResult> results = new ArrayList<>();
+            if (messages != null) {
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject message = messages.optJSONObject(i);
+                    MessageSearchResult result = message == null ? null : toMessageSearchResult(message);
+                    if (result != null) results.add(result);
+                }
+            }
+            String nextOffset = response.optString("next_offset", "");
+            boolean hasMore = !nextOffset.isEmpty() && !nextOffset.equals(offset) && !results.isEmpty();
+            synchronized (messageSearchLock) {
+                if (generation != messageSearchGeneration) return;
+                messageSearchLoading = false;
+                messageSearchNextOffset = hasMore ? nextOffset : "";
+                messageSearchHasMore = hasMore;
+            }
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null && messageSearchVisible && messageSearchGeneration == generation
+                        && query.equals(messageSearchQuery)) {
+                    l.onMessageSearchResults(results, query, append, hasMore);
+                }
+            });
+        });
+    }
+
+    private MessageSearchResult toMessageSearchResult(JSONObject message) {
+        long chatId = message.optLong("chat_id");
+        long messageId = message.optLong("id");
+        if (chatId == 0 || messageId == 0) return null;
+        JSONObject chatObject = getChatSnapshot(chatId);
+        String chatTitle = "Чат";
+        if (chatObject != null) {
+            chatTitle = toChatItem(chatObject).title;
+        } else {
+            refreshChat(chatId);
+        }
+        MessageItem parsed = parseMessage(message);
+        String preview = parsed.text == null ? "" : parsed.text.trim();
+        if (preview.isEmpty()) preview = parsed.contentType.isEmpty()
+                ? "Сообщение" : searchContentLabel(parsed.contentType);
+        if (preview.length() > 180) preview = preview.substring(0, 177) + "…";
+        String date = message.optLong("date") <= 0 ? ""
+                : new SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault())
+                .format(new Date(message.optLong("date") * 1000));
+        return new MessageSearchResult(chatId, messageId, chatTitle, preview, date, parsed.contentType);
+    }
+
+    private static String searchContentLabel(String type) {
+        if (type.contains("Photo")) return "Фото";
+        if (type.contains("Video")) return "Видео";
+        if (type.contains("Document")) return "Файл";
+        if (type.contains("Voice")) return "Голосовое сообщение";
+        if (type.contains("Audio")) return "Аудио";
+        if (type.contains("Sticker")) return "Стикер";
+        if (type.contains("Animation")) return "GIF";
+        if (type.contains("Poll")) return "Опрос";
+        return "Вложение";
     }
 
     public void searchChatMessages(long chatId, String query) {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) return;
-        request("searchChatMessages", object("chat_id", chatId, "topic_id", JSONObject.NULL,
+        int topicId = selectedTopicForChat(chatId);
+        JSONObject topic = topicId > 0
+                ? object("@type", "messageTopicForum", "forum_topic_id", topicId)
+                : JSONObject.NULL;
+        request("searchChatMessages", object("chat_id", chatId, "topic_id", topic,
                 "query", clean, "sender_id", JSONObject.NULL, "from_message_id", 0,
                 "offset", 0, "limit", 100, "filter", object("@type", "searchMessagesFilterEmpty")), response -> {
             if (!"foundChatMessages".equals(response.optString("@type"))) return;
@@ -974,132 +2268,66 @@ public final class TdLibManager {
 
     private MessageItem parseMessage(JSONObject message) {
         JSONObject content = message.optJSONObject("content");
-        JSONObject poll = content == null ? null : content.optJSONObject("poll");
-        List<String> options = new ArrayList<>();
-        List<Integer> voteCounts = new ArrayList<>();
-        List<Boolean> chosenOptions = new ArrayList<>();
-        String question = "";
-        boolean pollClosed = false;
-        boolean allowMultiple = false;
-        boolean pollIsQuiz = false;
-        int pollCorrectOptionId = -1;
-        if (poll != null) {
-            JSONObject formattedQuestion = poll.optJSONObject("question");
-            question = formattedQuestion == null ? "" : formattedQuestion.optString("text");
-            JSONArray pollOptionArray = poll.optJSONArray("options");
-            if (pollOptionArray != null) {
-                for (int i = 0; i < pollOptionArray.length(); i++) {
-                    JSONObject option = pollOptionArray.optJSONObject(i);
-                    JSONObject formattedOption = option == null ? null : option.optJSONObject("text");
-                    options.add(formattedOption == null ? "" : formattedOption.optString("text"));
-                    voteCounts.add(option == null ? 0 : option.optInt("voter_count"));
-                    chosenOptions.add(option != null && option.optBoolean("is_chosen"));
-                }
-            }
-            JSONObject pollType = poll.optJSONObject("type");
-            allowMultiple = pollType != null && pollType.optBoolean("allow_multiple_answers");
-            if (pollType != null && "pollTypeQuiz".equals(pollType.optString("@type"))) {
-                pollIsQuiz = true;
-                pollCorrectOptionId = pollType.optInt("correct_option_id", -1);
-            }
-            pollClosed = poll.optBoolean("is_closed");
-        }
-        publishBotKeyboard(message);
-        return new MessageItem(message.optLong("id"), message.optLong("date"), messageText(content),
+        PollData poll = PollData.fromContent(content);
+        List<String> options = poll.options;
+        List<Integer> voteCounts = poll.voteCounts;
+        List<Integer> votePercentages = poll.votePercentages;
+        List<Boolean> chosenOptions = poll.chosenOptions;
+        String question = poll.question;
+        boolean pollClosed = poll.closed;
+        boolean allowMultiple = poll.allowsMultiple;
+        boolean pollIsQuiz = poll.quiz;
+        int pollCorrectOptionId = poll.correctOptionIds.isEmpty() ? -1 : poll.correctOptionIds.get(0);
+        List<Integer> pollCorrectOptionIds = poll.correctOptionIds;
+        MessageContentDescriptor descriptor = MessageContentDescriptor.fromJson(content);
+        MessageItem item = new MessageItem(message.optLong("id"), message.optLong("date"), messageText(content),
                 formatTime(message.optLong("date")), message.optBoolean("is_outgoing"),
                 content == null ? "" : content.optString("@type"),
-                mediaFileId(content), mediaFileName(content), mediaFileSize(content),
+                descriptor.fileId, descriptor.fileName, descriptor.fileSize,
                 reactionSummary(message), chosenReaction(message), question, options,
                 voteCounts, chosenOptions, pollClosed, allowMultiple, pollIsQuiz,
                 pollCorrectOptionId, deliveryState(message), parseTextEntities(content));
+        item.contentDescriptor = descriptor;
+        item.hasTimestampedMedia = message.optBoolean("has_timestamped_media");
+        JSONObject topic = message.optJSONObject("topic_id");
+        if (topic != null && "messageTopicForum".equals(topic.optString("@type"))) {
+            item.forumTopicId = Math.max(0, topic.optInt("forum_topic_id"));
+        }
+        item.pollCorrectOptionIds.addAll(pollCorrectOptionIds);
+        item.pollVotePercentages = new ArrayList<>(votePercentages);
+        item.pollTotalVoterCount = poll.totalVoterCount;
+        item.pollIsAnonymous = poll.anonymous;
+        item.pollBeingChosenOptions = new ArrayList<>(poll.beingChosenOptions);
+        item.botKeyboard = BotKeyboard.fromMessage(message);
+        item.canBeEditedByServer = message.optBoolean("can_be_edited");
+        item.canBeForwarded = message.optBoolean("can_be_forwarded");
+        item.canBeDeletedOnlyForSelf = message.optBoolean("can_be_deleted_only_for_self");
+        item.canBeDeletedForAllUsers = message.optBoolean("can_be_deleted_for_all_users");
+        item.isPinned = message.optBoolean("is_pinned");
+        return item;
     }
 
-    private void publishBotKeyboard(JSONObject message) {
-        JSONObject markup = message.optJSONObject("reply_markup");
-        if (markup == null) return;
-        String markupType = markup.optString("@type");
-        if ("replyMarkupInlineKeyboard".equals(markupType)) {
-            JSONArray rows = markup.optJSONArray("rows");
-            if (rows == null) return;
-            List<String> labels = new ArrayList<>();
-            List<String> payloads = new ArrayList<>();
-            List<String> types = new ArrayList<>();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray row = rows.optJSONArray(i);
-                if (row == null) continue;
-                for (int j = 0; j < row.length(); j++) {
-                    JSONObject button = row.optJSONObject(j);
-                    if (button == null) continue;
-                    JSONObject type = button.optJSONObject("type");
-                    if (type == null) continue;
-                    String typeName = type.optString("@type");
-                    if ("inlineKeyboardButtonTypeCallback".equals(typeName)) {
-                        labels.add(button.optString("text"));
-                        payloads.add(type.optString("data"));
-                        types.add("callback");
-                    } else if ("inlineKeyboardButtonTypeUrl".equals(typeName)
-                            || "inlineKeyboardButtonTypeWebApp".equals(typeName)) {
-                        labels.add(button.optString("text"));
-                        payloads.add(type.optString("url"));
-                        types.add("url");
-                    } else if ("inlineKeyboardButtonTypeSwitchInlineQuery"
-                            .equals(typeName)) {
-                        labels.add(button.optString("text"));
-                        payloads.add(type.optString("query"));
-                        types.add("switchInline");
-                    }
-                }
-            }
-            if (labels.isEmpty()) return;
-            long chatId = message.optLong("chat_id");
-            long messageId = message.optLong("id");
-            main.post(() -> {
-                Listener l = listener;
-                if (l != null) l.onBotKeyboard(chatId, messageId, labels, payloads, types);
-            });
-        } else if ("replyMarkupShowKeyboard".equals(markupType)) {
-            JSONArray rows = markup.optJSONArray("rows");
-            if (rows == null) return;
-            List<String> labels = new ArrayList<>();
-            List<String> payloads = new ArrayList<>();
-            List<String> types = new ArrayList<>();
-            for (int i = 0; i < rows.length(); i++) {
-                JSONArray row = rows.optJSONArray(i);
-                if (row == null) continue;
-                for (int j = 0; j < row.length(); j++) {
-                    JSONObject button = row.optJSONObject(j);
-                    if (button == null) continue;
-                    JSONObject type = button.optJSONObject("type");
-                    if (type == null) continue;
-                    String typeName = type.optString("@type");
-                    labels.add(button.optString("text"));
-                    payloads.add(button.optString("text"));
-                    types.add("reply");
-                }
-            }
-            if (labels.isEmpty()) return;
-            long chatId = message.optLong("chat_id");
-            long messageId = message.optLong("id");
-            main.post(() -> {
-                Listener l = listener;
-                if (l != null) l.onBotKeyboard(chatId, messageId, labels, payloads, types);
-            });
-        }
+    private void publishMessageUpdated(JSONObject message) {
+        MessageItem item = parseMessage(message);
+        long chatId = message.optLong("chat_id");
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onMessageUpdated(chatId, item);
+        });
+    }
+
+    private void refreshMessage(long chatId, long messageId) {
+        if (chatId == 0 || messageId == 0) return;
+        String key = chatId + ":" + messageId;
+        if (!messageRefreshesInProgress.add(key)) return;
+        request("getMessage", object("chat_id", chatId, "message_id", messageId), response -> {
+            messageRefreshesInProgress.remove(key);
+            if ("message".equals(response.optString("@type"))) publishMessageUpdated(response);
+        });
     }
 
     private static List<TextEntity> parseTextEntities(JSONObject content) {
-        List<TextEntity> entities = new ArrayList<>();
-        JSONObject formatted = content == null ? null : content.optJSONObject("text");
-        JSONArray values = formatted == null ? null : formatted.optJSONArray("entities");
-        if (values == null) return entities;
-        for (int i = 0; i < values.length(); i++) {
-            JSONObject entity = values.optJSONObject(i);
-            JSONObject type = entity == null ? null : entity.optJSONObject("type");
-            if (entity == null || type == null) continue;
-            entities.add(new TextEntity(entity.optInt("offset"), entity.optInt("length"),
-                    type.optString("@type"), type.optString("url")));
-        }
-        return entities;
+        return TextEntityMapper.fromMessageContent(content);
     }
 
     private String deliveryState(JSONObject message) {
@@ -1132,6 +2360,14 @@ public final class TdLibManager {
         request("toggleChatIsPinned", object("chat_list", object("@type", "chatListMain"),
                 "chat_id", chatId, "is_pinned", pin), null);
         loadChats();
+    }
+
+    public void markChatUnread(long chatId, boolean markedAsUnread) {
+        if (chatId == 0) return;
+        request("toggleChatIsMarkedAsUnread", object("chat_id", chatId,
+                "is_marked_as_unread", markedAsUnread), response -> {
+            if ("ok".equals(response.optString("@type"))) refreshChat(chatId);
+        });
     }
 
     public void muteChat(long chatId, boolean mute) {
@@ -1176,10 +2412,17 @@ public final class TdLibManager {
                 ? emptyFormattedText() : buildFormattedText(caption.trim());
     }
 
+    /** Defaults to deleting only for the current account; revocation must be an explicit UI choice. */
     public void deleteMessage(long chatId, long messageId) {
+        deleteMessage(chatId, messageId, false);
+    }
+
+    public void deleteMessage(long chatId, long messageId, boolean revokeForEveryone) {
+        if (chatId == 0 || messageId == 0) return;
         JSONArray ids = new JSONArray();
         ids.put(messageId);
-        request("deleteMessages", object("chat_id", chatId, "message_ids", ids, "revoke", true), null);
+        request("deleteMessages", object("chat_id", chatId, "message_ids", ids,
+                "revoke", revokeForEveryone), null);
     }
 
     public void deleteChat(long chatId) {
@@ -1250,8 +2493,11 @@ public final class TdLibManager {
         synchronized (this) {
             for (JSONObject chat : chatObjects.values()) items.add(toChatItem(chat));
         }
-        Collections.sort(items, Comparator.comparing((ChatItem item) -> item.pinned).reversed()
-                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.lastMessageDate).reversed()));
+        // TDLib orders chat positions by (position.order, chat.id), descending.
+        // Keep archive as a separate list, then preserve the server's ordering within each list.
+        Collections.sort(items, Comparator.comparing((ChatItem item) -> item.archived)
+                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.positionOrder).reversed())
+                .thenComparing(Comparator.comparingLong((ChatItem item) -> item.id).reversed()));
         return items;
     }
 
@@ -1264,18 +2510,45 @@ public final class TdLibManager {
         long userId = "chatTypePrivate".equals(typeName) ? type.optLong("user_id") : 0;
         boolean archived = false;
         boolean pinned = false;
+        long positionOrder = 0;
+        List<Integer> folderIds = new ArrayList<>();
+        Map<Integer, Long> folderPositionOrders = new LinkedHashMap<>();
         JSONArray positions = chat.optJSONArray("positions");
         if (positions != null) for (int i = 0; i < positions.length(); i++) {
             JSONObject position = positions.optJSONObject(i);
             JSONObject list = position == null ? null : position.optJSONObject("list");
             String listType = list == null ? "" : list.optString("@type");
-            if ("chatListArchive".equals(listType)) archived = position.optLong("order") != 0;
-            if ("chatListMain".equals(listType)) pinned = position.optBoolean("is_pinned");
+            long order = position == null ? 0 : position.optLong("order");
+            if ("chatListArchive".equals(listType)) {
+                archived = order != 0;
+                if (archived) positionOrder = order;
+            } else if ("chatListMain".equals(listType) && order != 0) {
+                positionOrder = order;
+                pinned = position.optBoolean("is_pinned");
+            } else if ("chatListFolder".equals(listType) && order != 0) {
+                int folderId = list == null ? 0 : list.optInt("chat_folder_id");
+                if (folderId > 0) {
+                    if (!folderIds.contains(folderId)) folderIds.add(folderId);
+                    folderPositionOrders.put(folderId, order);
+                }
+            }
         }
+        JSONObject photo = chat.optJSONObject("photo");
+        JSONObject smallPhoto = photo == null ? null : photo.optJSONObject("small");
+        int avatarFileId = smallPhoto == null ? 0 : smallPhoto.optInt("id");
+        ChatDraft draft = ChatDraftMapper.fromChat(chat);
+        String draftText = draft.text;
+        long draftReplyToMessageId = draft.replyToMessageId;
+        String preview = !draftText.trim().isEmpty() ? "Черновик: " + draftText
+                : last == null ? "" : messageText(last.optJSONObject("content"));
         return new ChatItem(chat.optLong("id"), chat.optString("title", "Чат"),
-                last == null ? "" : messageText(last.optJSONObject("content")),
+                preview,
                 last == null ? "" : formatTime(last.optLong("date")), chat.optInt("unread_count"),
-                last == null ? 0 : last.optLong("date"), group, channel, userId, archived, pinned);
+                last == null ? 0 : last.optLong("date"), group, channel, userId, archived, pinned,
+                positionOrder, folderIds, folderPositionOrders,
+                chat.optInt("online_member_count"), chat.optBoolean("has_scheduled_messages"),
+                chat.optBoolean("is_marked_as_unread"), avatarFileId, draftText, draftReplyToMessageId,
+                draft.date);
     }
 
     private void loadProfile() {
@@ -1322,12 +2595,15 @@ public final class TdLibManager {
     }
 
     public void openChatById(long chatId) {
+        openChatById(chatId, 0);
+    }
+
+    public void openChatById(long chatId, long fromMessageId) {
         if (chatId == 0) return;
         request("getChat", object("chat_id", chatId), response -> {
             if (!"chat".equals(response.optString("@type"))) return;
             upsertChat(response);
             main.post(() -> {
-                openChat(chatId);
                 Listener l = listener;
                 if (l != null) l.onChatOpened(toChatItem(response));
             });
@@ -1449,7 +2725,7 @@ public final class TdLibManager {
                             continue;
                         }
                         request("getUser", object("user_id", userId), user -> {
-                            if ("user".equals(user.optString("@type"))) {
+                            if (user != null && "user".equals(user.optString("@type"))) {
                                 String name = (user.optString("first_name") + " " +
                                         user.optString("last_name")).trim();
                                 users.add(new UserItem(userId,
@@ -1536,8 +2812,130 @@ public final class TdLibManager {
         });
     }
 
+    public void loadCallHistory(boolean missedOnly) {
+        final long generation;
+        synchronized (callHistoryLock) {
+            callHistoryVisible = true;
+            callHistoryMissedOnly = missedOnly;
+            generation = ++callHistoryGeneration;
+            callHistoryNextOffset = "";
+            callHistoryLoading = true;
+            callHistoryHasMore = false;
+        }
+        loadCallHistoryPage(missedOnly, generation, "", false);
+    }
+
+    /** Requests the next server page only while the same call-history query is active. */
+    public void loadMoreCallHistory() {
+        final long generation;
+        final boolean missedOnly;
+        final String offset;
+        synchronized (callHistoryLock) {
+            if (!callHistoryVisible || callHistoryLoading || !callHistoryHasMore
+                    || callHistoryNextOffset.isEmpty()) return;
+            generation = callHistoryGeneration;
+            missedOnly = callHistoryMissedOnly;
+            offset = callHistoryNextOffset;
+            callHistoryLoading = true;
+        }
+        loadCallHistoryPage(missedOnly, generation, offset, true);
+    }
+
+    private void loadCallHistoryPage(boolean missedOnly, long generation, String offset, boolean append) {
+        request("searchCallMessages", object("offset", offset, "limit", 50,
+                "only_missed", missedOnly), response -> {
+            if (!"foundMessages".equals(response.optString("@type"))) {
+                synchronized (callHistoryLock) {
+                    if (generation == callHistoryGeneration) callHistoryLoading = false;
+                }
+                if ("error".equals(response.optString("@type"))) {
+                    handleError(response);
+                }
+                return;
+            }
+            JSONArray messages = response.optJSONArray("messages");
+            List<CallHistoryItem> calls = new ArrayList<>();
+            if (messages != null) {
+                for (int i = 0; i < messages.length(); i++) {
+                    JSONObject message = messages.optJSONObject(i);
+                    CallHistoryItem call = message == null ? null : toCallHistoryItem(message);
+                    if (call != null) calls.add(call);
+                }
+            }
+            String nextOffset = response.optString("next_offset", "");
+            boolean hasMore = !nextOffset.isEmpty() && !nextOffset.equals(offset) && !calls.isEmpty();
+            synchronized (callHistoryLock) {
+                if (generation != callHistoryGeneration) return;
+                callHistoryLoading = false;
+                callHistoryNextOffset = hasMore ? nextOffset : "";
+                callHistoryHasMore = hasMore;
+            }
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null && callHistoryVisible && callHistoryGeneration == generation
+                        && callHistoryMissedOnly == missedOnly) {
+                    l.onCallHistoryPage(calls, missedOnly, append, hasMore);
+                }
+            });
+        });
+    }
+
+    public void closeCallHistory() {
+        synchronized (callHistoryLock) {
+            callHistoryVisible = false;
+            callHistoryGeneration++;
+            callHistoryLoading = false;
+            callHistoryNextOffset = "";
+            callHistoryHasMore = false;
+        }
+    }
+
+    private CallHistoryItem toCallHistoryItem(JSONObject message) {
+        JSONObject content = message.optJSONObject("content");
+        if (content == null || !"messageCall".equals(content.optString("@type"))) return null;
+        JSONObject reason = content.optJSONObject("discard_reason");
+        String reasonType = reason == null ? "" : reason.optString("@type");
+        boolean outgoing = message.optBoolean("is_outgoing");
+        boolean missed = "callDiscardReasonMissed".equals(reasonType)
+                || "callDiscardReasonDeclined".equals(reasonType);
+        String reasonText;
+        switch (reasonType) {
+            case "callDiscardReasonMissed": reasonText = "Пропущенный"; break;
+            case "callDiscardReasonDeclined": reasonText = "Отклонённый"; break;
+            case "callDiscardReasonDisconnected": reasonText = "Соединение прервано"; break;
+            case "callDiscardReasonHungUp": reasonText = "Завершён"; break;
+            default: reasonText = "";
+        }
+        long chatId = message.optLong("chat_id");
+        long userId = 0;
+        String title = "Звонок";
+        synchronized (this) {
+            JSONObject chat = chatObjects.get(chatId);
+            if (chat != null) {
+                title = chat.optString("title", title);
+                JSONObject type = chat.optJSONObject("type");
+                if (type != null && "chatTypePrivate".equals(type.optString("@type"))) {
+                    userId = type.optLong("user_id");
+                }
+            }
+        }
+        int duration = Math.max(0, content.optInt("duration"));
+        String durationText = duration == 0 ? "" : String.format(Locale.getDefault(), "%02d:%02d",
+                duration / 60, duration % 60);
+        long date = message.optLong("date");
+        String dateText = date <= 0 ? "" : new SimpleDateFormat("dd.MM.yyyy, HH:mm", Locale.getDefault())
+                .format(new Date(date * 1000L));
+        String direction = outgoing ? "Исходящий звонок" : "Входящий звонок";
+        if (missed && !outgoing) direction = "Пропущенный звонок";
+        else if (missed) direction = "Не состоялся";
+        return new CallHistoryItem(chatId, message.optLong("id"), userId, title, dateText,
+                direction, durationText, reasonText, outgoing, missed,
+                content.optBoolean("is_video"));
+    }
+
     public void getContacts() {
-        request("getContacts", new JSONObject(), this::loadContactUsers);
+        long generation = contactQueryGeneration.incrementAndGet();
+        request("getContacts", new JSONObject(), response -> loadContactUsers(response, generation));
     }
 
     public void removeContact(long userId) {
@@ -1632,41 +3030,190 @@ public final class TdLibManager {
             getContacts();
             return;
         }
-        request("searchContacts", object("query", clean, "limit", 50), this::loadContactUsers);
+        long generation = contactQueryGeneration.incrementAndGet();
+        request("searchContacts", object("query", clean, "limit", 50),
+                response -> loadContactUsers(response, generation));
     }
 
-    private void loadContactUsers(JSONObject response) {
+    private void loadContactUsers(JSONObject response, long generation) {
+        if (generation != contactQueryGeneration.get()) return;
         if (!"users".equals(response.optString("@type"))) return;
         JSONArray ids = response.optJSONArray("user_ids");
         if (ids == null) ids = response.optJSONArray("users");
         if (ids == null || ids.length() == 0) {
-            publishContacts(new ArrayList<>());
+            visibleContactOrder = Collections.emptyList();
+            if (generation == contactQueryGeneration.get()) publishContacts(new ArrayList<>());
             return;
         }
-        List<UserItem> users = Collections.synchronizedList(new ArrayList<>());
-        AtomicLong remaining = new AtomicLong(ids.length());
+        List<Long> order = new ArrayList<>();
         for (int i = 0; i < ids.length(); i++) {
             long userId = ids.optLong(i);
+            if (userId > 0) order.add(userId);
+        }
+        visibleContactOrder = Collections.unmodifiableList(order);
+        AtomicLong remaining = new AtomicLong(order.size());
+        for (long userId : order) {
             request("getUser", object("user_id", userId), user -> {
                 if ("user".equals(user.optString("@type"))) {
-                    String name = (user.optString("first_name") + " " + user.optString("last_name")).trim();
-                    users.add(new UserItem(userId, name.isEmpty() ? "Пользователь" : name,
-                            user.optString("username"), user.optString("first_name"),
-                            user.optString("last_name"), user.optString("phone_number")));
+                    UserItem item = userItemFromTdlib(user);
+                    contactUserCache.put(userId, item);
+                    requestContactAvatarIfNeeded(item);
                 }
-                if (remaining.decrementAndGet() == 0) publishContacts(users);
+                if (remaining.decrementAndGet() == 0 && generation == contactQueryGeneration.get()) {
+                    publishVisibleContactSnapshot();
+                }
             });
         }
     }
 
-    private void publishContacts(List<UserItem> users) {
-        List<UserItem> snapshot;
-        synchronized (users) {
-            snapshot = new ArrayList<>(users);
+    private UserItem userItemFromTdlib(JSONObject user) {
+        long userId = user.optLong("id");
+        String firstName = user.optString("first_name");
+        String lastName = user.optString("last_name");
+        String name = (firstName + " " + lastName).trim();
+        JSONObject status = user.optJSONObject("status");
+        JSONObject profilePhoto = user.optJSONObject("profile_photo");
+        JSONObject smallPhoto = profilePhoto == null ? null : profilePhoto.optJSONObject("small");
+        JSONObject local = smallPhoto == null ? null : smallPhoto.optJSONObject("local");
+        int photoFileId = smallPhoto == null ? 0 : smallPhoto.optInt("id");
+        String photoPath = local == null ? "" : local.optString("path");
+        return new UserItem(userId, name.isEmpty() ? "Пользователь" : name,
+                user.optString("username"), firstName, lastName, user.optString("phone_number"),
+                userStatusText(status), status != null && "userStatusOnline".equals(status.optString("@type")),
+                photoFileId, photoPath);
+    }
+
+    private static String userStatusText(JSONObject status) {
+        if (status == null) return "Статус недоступен";
+        switch (status.optString("@type")) {
+            case "userStatusOnline": return "в сети";
+            case "userStatusRecently": return "был(а) недавно";
+            case "userStatusLastWeek": return "был(а) на этой неделе";
+            case "userStatusLastMonth": return "был(а) в этом месяце";
+            case "userStatusOffline":
+                long lastSeen = status.optLong("was_online");
+                if (lastSeen <= 0) return "был(а) давно";
+                return "был(а) " + new SimpleDateFormat("dd.MM HH:mm", Locale.getDefault())
+                        .format(new Date(lastSeen * 1000L));
+            default: return "Статус недоступен";
         }
+    }
+
+    private void requestContactAvatarIfNeeded(UserItem user) {
+        if (user == null || user.avatarFileId <= 0 || !user.avatarPath.isEmpty()) return;
+        if (pendingContactAvatarDownloads.putIfAbsent(user.avatarFileId, user.id) != null) return;
+        request("downloadFile", object("file_id", user.avatarFileId, "priority", 16,
+                "offset", 0, "limit", 0, "synchronous", false), response -> {
+            if ("file".equals(response.optString("@type"))) reportContactAvatarDownloaded(response);
+            else if ("error".equals(response.optString("@type"))) {
+                pendingContactAvatarDownloads.remove(user.avatarFileId);
+            }
+        });
+    }
+
+    private void reportChatAvatarDownloaded(JSONObject file) {
+        int fileId = file.optInt("id");
+        Set<Long> chatIds = pendingChatAvatarDownloads.get(fileId);
+        if (chatIds == null || chatIds.isEmpty()) return;
+        JSONObject local = file.optJSONObject("local");
+        if (local == null || !local.optBoolean("is_downloading_completed")) return;
+        String path = local.optString("path");
+        if (path.isEmpty()) return;
+        pendingChatAvatarDownloads.remove(fileId);
+        activeChatAvatarDownloads.remove(fileId);
+        for (Long chatId : chatIds) {
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onChatAvatarDownloaded(chatId, fileId, path);
+            });
+        }
+    }
+
+    public void requestChatAvatar(long chatId) {
+        if (chatId == 0) return;
+        JSONObject chat = getChatSnapshot(chatId);
+        JSONObject photo = chat == null ? null : chat.optJSONObject("photo");
+        JSONObject small = photo == null ? null : photo.optJSONObject("small");
+        if (small == null) return;
+        int fileId = small.optInt("id");
+        if (fileId <= 0) return;
+        JSONObject local = small.optJSONObject("local");
+        if (local != null && local.optBoolean("is_downloading_completed")) {
+            String path = local.optString("path");
+            if (!path.isEmpty()) {
+                main.post(() -> {
+                    Listener l = listener;
+                    if (l != null) l.onChatAvatarDownloaded(chatId, fileId, path);
+                });
+                return;
+            }
+        }
+        Set<Long> waitingChats = pendingChatAvatarDownloads.computeIfAbsent(fileId,
+                ignored -> ConcurrentHashMap.newKeySet());
+        waitingChats.add(chatId);
+        if (!activeChatAvatarDownloads.add(fileId)) return;
+        request("downloadFile", object("file_id", fileId, "priority", 8,
+                "offset", 0, "limit", 0, "synchronous", false), response -> {
+            if ("file".equals(response.optString("@type"))) {
+                reportChatAvatarDownloaded(response);
+            } else {
+                pendingChatAvatarDownloads.remove(fileId);
+                activeChatAvatarDownloads.remove(fileId);
+            }
+        });
+    }
+
+    private void reportContactAvatarDownloaded(JSONObject file) {
+        int fileId = file.optInt("id");
+        Long userId = pendingContactAvatarDownloads.get(fileId);
+        if (userId == null) return;
+        JSONObject local = file.optJSONObject("local");
+        if (local == null || !local.optBoolean("is_downloading_completed")) return;
+        String path = local.optString("path");
+        if (path.isEmpty()) return;
+        pendingContactAvatarDownloads.remove(fileId);
+        UserItem user = contactUserCache.get(userId);
+        if (user != null) {
+            contactUserCache.put(userId, user.withAvatarPath(path));
+            publishVisibleContactSnapshot();
+        }
+    }
+
+    private void publishVisibleContactSnapshot() {
+        List<UserItem> snapshot = new ArrayList<>();
+        for (Long userId : visibleContactOrder) {
+            UserItem item = contactUserCache.get(userId);
+            if (item != null) snapshot.add(item);
+        }
+        publishContacts(snapshot);
+    }
+
+    private void publishContacts(List<UserItem> users) {
+        List<UserItem> snapshot = new ArrayList<>(users == null ? Collections.emptyList() : users);
         main.post(() -> {
             Listener l = listener;
             if (l != null) l.onContactsFound(snapshot);
+        });
+    }
+
+    public void sendOwnContactToChat(long chatId, long replyToMessageId) {
+        if (chatId == 0) return;
+        request("getMe", new JSONObject(), user -> {
+            if (!"user".equals(user.optString("@type"))) {
+                postError("Не удалось получить данные собственного контакта");
+                return;
+            }
+            String phone = user.optString("phone_number");
+            if (phone.isEmpty()) {
+                postError("Telegram не предоставил номер телефона для отправки");
+                return;
+            }
+            JSONObject contact = object("@type", "contact", "phone_number", phone,
+                    "first_name", user.optString("first_name"),
+                    "last_name", user.optString("last_name"), "vcard", "",
+                    "user_id", user.optLong("id"));
+            JSONObject content = object("@type", "inputMessageContact", "contact", contact);
+            sendContent(chatId, content, replyToMessageId);
         });
     }
 
@@ -1676,6 +3223,112 @@ public final class TdLibManager {
                 "first_name", user.firstName, "last_name", user.lastName,
                 "vcard", "", "user_id", user.id);
         sendContent(chatId, object("@type", "inputMessageContact", "contact", contact), 0);
+    }
+
+    /** Loads profile data for a user from TDLib and returns a safe display model. */
+    public void getUserProfile(long userId) {
+        if (userId <= 0) return;
+        request("getUser", object("user_id", userId), response -> {
+            if (!"user".equals(response.optString("@type"))) return;
+            UserItem user = userItemFromTdlib(response);
+            contactUserCache.put(userId, user);
+            requestContactAvatarIfNeeded(user);
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onUserProfile(user);
+            });
+        });
+    }
+
+    /** Loads the commands and optional menu button published by a bot in userFullInfo. */
+    public void getBotCommands(long chatId, long botUserId) {
+        if (chatId <= 0 || botUserId <= 0) return;
+        String requestKey = chatId + ":" + botUserId;
+        if (!botCommandRequestsInProgress.add(requestKey)) return;
+        request("getUserFullInfo", object("user_id", botUserId), response -> {
+            botCommandRequestsInProgress.remove(requestKey);
+            if (!"userFullInfo".equals(response.optString("@type"))) return;
+            BotCommandsData data = BotCommandsMapper.fromUserFullInfo(botUserId, response);
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onBotCommands(chatId, botUserId, data);
+            });
+        });
+    }
+
+    /** Loads commands for every bot reported by group/channel full info. */
+    public void getChatBotCommands(long chatId) {
+        if (chatId <= 0 || !chatBotCommandLoadsInProgress.add(chatId)) return;
+        AtomicLong generationCounter = groupBotCommandGenerations.computeIfAbsent(
+                chatId, ignored -> new AtomicLong());
+        long requestGeneration = generationCounter.incrementAndGet();
+        JSONObject chat = getChatSnapshot(chatId);
+        JSONObject type = chat == null ? null : chat.optJSONObject("type");
+        if (type == null) { chatBotCommandLoadsInProgress.remove(chatId); return; }
+        String typeName = type.optString("@type");
+        if ("chatTypeBasicGroup".equals(typeName)) {
+            long groupId = type.optLong("basic_group_id");
+            if (groupId <= 0) { chatBotCommandLoadsInProgress.remove(chatId); return; }
+            request("getBasicGroupFullInfo", object("basic_group_id", groupId), response -> {
+                chatBotCommandLoadsInProgress.remove(chatId);
+                if (generationCounter.get() == requestGeneration) {
+                    publishGroupBotCommands(chatId, response, requestGeneration);
+                }
+            });
+        } else if ("chatTypeSupergroup".equals(typeName)) {
+            long supergroupId = type.optLong("supergroup_id");
+            if (supergroupId <= 0) { chatBotCommandLoadsInProgress.remove(chatId); return; }
+            request("getSupergroupFullInfo", object("supergroup_id", supergroupId), response -> {
+                chatBotCommandLoadsInProgress.remove(chatId);
+                if (generationCounter.get() == requestGeneration) {
+                    publishGroupBotCommands(chatId, response, requestGeneration);
+                }
+            });
+        } else {
+            chatBotCommandLoadsInProgress.remove(chatId);
+        }
+    }
+
+    private void publishGroupBotCommands(long chatId, JSONObject fullInfo) {
+        AtomicLong generationCounter = groupBotCommandGenerations.computeIfAbsent(
+                chatId, ignored -> new AtomicLong());
+        long generation = generationCounter.incrementAndGet();
+        publishGroupBotCommands(chatId, fullInfo, generation);
+    }
+
+    private void publishGroupBotCommands(long chatId, JSONObject fullInfo, long generation) {
+        String type = fullInfo == null ? "" : fullInfo.optString("@type");
+        if (!"basicGroupFullInfo".equals(type) && !"supergroupFullInfo".equals(type)) return;
+        AtomicLong generationCounter = groupBotCommandGenerations.computeIfAbsent(
+                chatId, ignored -> new AtomicLong());
+        if (generationCounter.get() != generation) return;
+        JSONArray botCommands = fullInfo.optJSONArray("bot_commands");
+        main.post(() -> {
+            Listener l = listener;
+            if (l != null) l.onBotCommands(chatId, 0,
+                    new BotCommandsData(0, Collections.emptyList(), "", "", ""));
+        });
+        if (botCommands == null || botCommands.length() == 0) return;
+        for (int i = 0; i < botCommands.length(); i++) {
+            JSONObject entry = botCommands.optJSONObject(i);
+            if (entry == null) continue;
+            long botUserId = entry.optLong("bot_user_id");
+            if (botUserId <= 0) continue;
+            request("getUser", object("user_id", botUserId), user -> {
+                String username = "user".equals(user.optString("@type"))
+                        ? user.optString("username", "") : "";
+                BotCommandsData data = BotCommandsMapper.fromGroupBotCommands(entry, username);
+                // In groups, an unqualified /command may be routed to a different bot.
+                // Do not expose a suggestion that cannot be addressed unambiguously.
+                if (data.commands.isEmpty() || data.commands.get(0).botUsername.isEmpty()) return;
+                if (generationCounter.get() != generation) return;
+                main.post(() -> {
+                    if (generationCounter.get() != generation) return;
+                    Listener l = listener;
+                    if (l != null) l.onBotCommands(chatId, botUserId, data);
+                });
+            });
+        }
     }
 
     public void getUserBio(long userId) {
@@ -1934,32 +3587,14 @@ public final class TdLibManager {
     }
 
     private void request(String type, JSONObject params, RequestCallback callback) {
-        try {
-            if (clientId < 0) return;
-            JSONObject request = new JSONObject();
-            request.put("@type", type);
-            if (params != null) {
-                JSONArray names = params.names();
-                if (names != null) for (int i = 0; i < names.length(); i++) {
-                    String name = names.getString(i);
-                    request.put(name, params.get(name));
-                }
-            }
-            String extra = Long.toString(ids.getAndIncrement());
-            request.put("@extra", extra);
-            if (callback != null) pending.put(extra, callback);
-            JsonClient.send(clientId, request.toString());
-        } catch (Exception error) {
-            Log.e(TAG, "request " + type, error);
-            postError("Не удалось выполнить запрос");
-        }
+        requests.send(clientId, type, params, callback == null ? null : callback::onResult);
     }
 
     private void handleError(JSONObject error) {
-        int code = error.optInt("code");
-        // 404 is expected when loadChats reaches the end; 406 must not be processed or displayed.
-        if (code == 404 || code == 406) return;
-        postError(error.optString("message", "Ошибка Telegram"));
+        TdLibErrorMapper.Result mapped = TdLibErrorMapper.map(error);
+        if (!mapped.expected && mapped.kind != TdLibErrorMapper.Kind.NONE) {
+            postError(mapped.userMessage);
+        }
     }
     private void postAuth(AuthStep step, String detail) {
         lastAuthStep = step;
@@ -2066,11 +3701,17 @@ public final class TdLibManager {
             postError("Для этого сообщения нет доступного файла");
             return;
         }
-        pendingFileDownloads.put(fileId, true);
+        if (pendingFileDownloads.putIfAbsent(fileId, true) != null) return;
         request("downloadFile", object("file_id", fileId, "priority", 16,
                 "offset", 0, "limit", 0, "synchronous", false), response -> {
             if ("file".equals(response.optString("@type"))) {
                 reportDownloadedFile(response);
+            } else if ("error".equals(response.optString("@type"))) {
+                pendingFileDownloads.remove(fileId);
+                main.post(() -> {
+                    Listener l = listener;
+                    if (l != null) l.onFileDownloadFailed(fileId);
+                });
             }
         });
     }
@@ -2083,52 +3724,100 @@ public final class TdLibManager {
     }
     private static String messageText(JSONObject content) {
         if (content == null) return "";
-        String type = content.optString("@type");
-        if ("messageText".equals(type)) {
-            JSONObject formatted = content.optJSONObject("text");
-            return formatted == null ? "" : formatted.optString("text");
+        String type = content.optString("@type", "");
+        ServiceMessageDescriptor service = ServiceMessageDescriptor.fromJson(content);
+        if (service.recognized) {
+            return service.detail.isEmpty() ? service.title : service.title + " · " + service.detail;
         }
-        if (type.contains("Photo")) return "Фото";
-        if (type.contains("Video")) return "Видео";
-        if (type.contains("Document")) return "Файл";
-        if (type.contains("Voice")) return "Голосовое сообщение";
-        if (type.contains("Audio")) return "Аудио";
-        if (type.contains("Sticker")) return "Стикер";
-        if (type.contains("Animation")) return "GIF";
-        if (type.contains("Location")) return "Геопозиция";
-        if (type.contains("Poll")) return "Опрос";
-        return type.isEmpty() ? "" : "Вложение";
+        JSONObject formatted = content.optJSONObject("text");
+        if (formatted == null) formatted = content.optJSONObject("caption");
+        String actualText = formatted == null ? "" : formatted.optString("text", "").trim();
+        if (!actualText.isEmpty()) return actualText;
+
+        switch (type) {
+            case "messageAnimatedEmoji": {
+                String emoji = content.optString("emoji");
+                return emoji.isEmpty() ? "Эмодзи" : emoji;
+            }
+            case "messageRichMessage": return "Расширенное сообщение";
+            case "messageContact": {
+                JSONObject contact = content.optJSONObject("contact");
+                if (contact == null) return "Контакт";
+                String name = (contact.optString("first_name") + " "
+                        + contact.optString("last_name")).trim();
+                String phone = contact.optString("phone_number");
+                return name.isEmpty() ? (phone.isEmpty() ? "Контакт" : phone)
+                        : (phone.isEmpty() ? name : name + " · " + phone);
+            }
+            case "messageVenue": {
+                JSONObject venue = content.optJSONObject("venue");
+                if (venue == null) return "Место";
+                String title = venue.optString("title", "Место");
+                String address = venue.optString("address");
+                return address.isEmpty() ? title : title + " · " + address;
+            }
+            case "messageLocation": return content.optInt("live_period") > 0
+                    ? "Трансляция геопозиции" : "Геопозиция";
+            case "messageLiveLocation": return "Трансляция геопозиции";
+            case "messagePoll": {
+                JSONObject poll = content.optJSONObject("poll");
+                JSONObject question = poll == null ? null : poll.optJSONObject("question");
+                String value = question == null ? "" : question.optString("text");
+                return value.isEmpty() ? "Опрос" : value;
+            }
+            case "messageDice": {
+                JSONObject dice = content.optJSONObject("dice");
+                if (dice == null) return "Кубик";
+                String emoji = dice.optString("emoji", "🎲");
+                int value = dice.optInt("value");
+                return value > 0 ? emoji + " " + value : emoji;
+            }
+            case "messageGame": {
+                JSONObject game = content.optJSONObject("game");
+                return game == null ? "Игра" : game.optString("title", "Игра");
+            }
+            case "messageInvoice": {
+                JSONObject invoice = content.optJSONObject("invoice");
+                return invoice == null ? "Счёт" : invoice.optString("title", "Счёт");
+            }
+            case "messageStory": return "История";
+            case "messagePaidMedia": return "Платный медиаконтент";
+            case "messageChecklist": return "Список задач";
+            case "messageExpiredPhoto": return "Фото недоступно";
+            case "messageExpiredVideo": return "Видео недоступно";
+            case "messageExpiredVideoNote": return "Видеосообщение недоступно";
+            case "messageExpiredVoiceNote": return "Голосовое сообщение недоступно";
+            case "messageChatAddMembers": return "Добавлены участники";
+            case "messageChatJoinByLink": return "Вступил(а) по ссылке-приглашению";
+            case "messageChatJoinByRequest": return "Заявка на вступление одобрена";
+            case "messageChatDeleteMember": return "Участник удалён";
+            case "messageChatChangeTitle": return "Название группы изменено";
+            case "messageChatChangePhoto": return "Фото группы изменено";
+            case "messageChatDeletePhoto": return "Фото группы удалено";
+            case "messagePinMessage": return "Сообщение закреплено";
+            case "messageScreenshotTaken": return "Сделан снимок экрана";
+            case "messageCall": return "Звонок";
+            default:
+                if (type.contains("Photo")) return "Фото";
+                if (type.contains("VideoNote")) return "Видеосообщение";
+                if (type.contains("Video")) return "Видео";
+                if (type.contains("Document")) return "Файл";
+                if (type.contains("VoiceNote") || type.contains("Voice")) return "Голосовое сообщение";
+                if (type.contains("Audio")) return "Аудио";
+                if (type.contains("Sticker")) return "Стикер";
+                if (type.contains("Animation")) return "GIF";
+                if (type.contains("Poll")) return "Опрос";
+                if (type.contains("Location")) return "Геопозиция";
+                if (type.contains("Contact")) return "Контакт";
+                if (type.contains("Story")) return "История";
+                if (type.startsWith("messageChat")) return "Событие чата";
+                return type.isEmpty() ? "" : "Вложение";
+        }
     }
     private static String formatTime(long epoch) {
         if (epoch <= 0) return "";
         return new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(epoch * 1000));
     }
-    private static int mediaFileId(JSONObject content) {
-        if (content == null) return 0;
-        String type = content.optString("@type");
-        JSONObject media = null;
-        if (type.contains("Photo")) {
-            JSONArray sizes = content.optJSONObject("photo") == null
-                    ? null : content.optJSONObject("photo").optJSONArray("sizes");
-            if (sizes != null) {
-                JSONObject largest = sizes.optJSONObject(sizes.length() - 1);
-                media = largest == null ? null : largest.optJSONObject("photo");
-            }
-
-        } else if (type.contains("Document") || type.contains("Audio") || type.contains("Voice") || type.contains("Video")) {
-            for (String key : new String[]{"document", "audio", "voice_note", "video"}) {
-                if (content.optJSONObject(key) != null) {
-                    media = content.optJSONObject(key).optJSONObject("file");
-                    if (media != null) break;
-                }
-            }
-        } else if (type.contains("Animation")) {
-            media = content.optJSONObject("animation") == null
-                    ? null : content.optJSONObject("animation").optJSONObject("animation");
-        }
-        return media == null ? 0 : media.optInt("id");
-    }
-
     private static String reactionSummary(JSONObject message) {
         JSONObject interactions = message.optJSONObject("interaction_info");
         JSONObject reactions = interactions == null ? null : interactions.optJSONObject("reactions");
@@ -2160,33 +3849,5 @@ public final class TdLibManager {
         return "";
     }
 
-    private static String mediaFileName(JSONObject content) {
-        if (content == null) return "";
-        JSONObject document = content.optJSONObject("document");
-        if (document != null) return document.optString("file_name");
-        JSONObject audio = content.optJSONObject("audio");
-        if (audio != null) return audio.optString("title");
-        JSONObject video = content.optJSONObject("video");
-        if (video != null) return video.optString("file_name");
-        return "";
-    }
-    private static long mediaFileSize(JSONObject content) {
-        if (content == null) return 0;
-        JSONObject file = null;
-        for (String key : new String[]{"document", "audio", "voice_note", "video", "animation"}) {
-            JSONObject item = content.optJSONObject(key);
-            if (item != null) file = item.optJSONObject("file");
-            if (file != null) break;
-        }
-        if (file == null && content.optJSONObject("photo") != null) {
-            JSONArray sizes = content.optJSONObject("photo").optJSONArray("sizes");
-            if (sizes != null) for (int i = sizes.length() - 1; i >= 0; i--) {
-                JSONObject size = sizes.optJSONObject(i);
-                if (size != null) file = size.optJSONObject("photo");
-                if (file != null) break;
-            }
-        }
-        return file == null ? 0 : file.optLong("size");
-    }
     private static String safeMessage(Throwable t) { return t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage(); }
 }
