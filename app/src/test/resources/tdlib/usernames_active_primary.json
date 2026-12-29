@@ -1,0 +1,10 @@
+{
+  "@type": "user",
+  "id": 123456,
+  "usernames": {
+    "active_usernames": ["primary_bot", "secondary_bot"],
+    "disabled_usernames": ["old_botname"],
+    "editable_username": "old_botname",
+    "collectible_usernames": []
+  }
+}

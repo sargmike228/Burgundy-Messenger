@@ -1,0 +1,21 @@
+{
+  "@type": "supergroupFullInfo",
+  "bot_commands": [
+    {
+      "@type": "botCommands",
+      "bot_user_id": 100001,
+      "commands": [
+        {"command": "help", "description": "Help from first bot"},
+        {"command": "status", "description": "Status from first bot"}
+      ]
+    },
+    {
+      "@type": "botCommands",
+      "bot_user_id": 100002,
+      "commands": [
+        {"command": "help", "description": "Help from second bot"},
+        {"command": "report", "description": "Create a report"}
+      ]
+    }
+  ]
+}

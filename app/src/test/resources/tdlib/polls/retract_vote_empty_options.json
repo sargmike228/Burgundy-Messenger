@@ -1,0 +1,6 @@
+{
+  "@type": "setPollAnswer",
+  "chat_id": 123456,
+  "message_id": 91001,
+  "option_ids": []
+}
