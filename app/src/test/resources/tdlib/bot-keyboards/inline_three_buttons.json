@@ -1,0 +1,1 @@
+{"@type":"replyMarkupInlineKeyboard","rows":[[{"text":"One","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"MQ=="}},{"text":"Two","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"Mg=="}},{"text":"Three","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"Mw=="}}]]}

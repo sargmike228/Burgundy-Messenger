@@ -1,0 +1,1 @@
+{"@type":"replyMarkupInlineKeyboard","rows":[[{"text":"Yes","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"eWVz"}},{"text":"No","type":{"@type":"inlineKeyboardButtonTypeCallback","data":"bm8="}}]]}
