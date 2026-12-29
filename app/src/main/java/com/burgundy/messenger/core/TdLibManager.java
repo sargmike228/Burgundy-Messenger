@@ -12,6 +12,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import com.burgundy.messenger.BurgundyApp;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatMemberItem;
 import com.burgundy.messenger.model.MessageItem;
@@ -852,12 +853,12 @@ public final class TdLibManager {
 
     private void sendContent(long chatId, JSONObject content, long replyToMessageId,
                              long sendDate, String scheduledText) {
-        JSONObject reply = JSONObject.NULL;
+        Object reply = JSONObject.NULL;
         if (replyToMessageId > 0) {
             reply = object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
                     "quote", JSONObject.NULL, "checklist_task_id", 0, "poll_option_id", "");
         }
-        JSONObject options = JSONObject.NULL;
+        Object options = JSONObject.NULL;
         if (sendDate > 0) {
             options = object("@type", "messageSendOptions",
                     "suggested_post_info", JSONObject.NULL,
