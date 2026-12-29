@@ -20,6 +20,12 @@ jobs:
     env:
       TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
       TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+      SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+      BURGUNDY_TDLIB_WORK: ${{ github.workspace }}/.tdlib-cache/work
+      BURGUNDY_TDLIB_OUTPUT: ${{ github.workspace }}/.tdlib-cache/output
 
     steps:
       - name: Check out Burgundy
@@ -31,6 +37,12 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      - name: Restore TDLib native build cache
+        uses: actions/cache@v4
+        with:
+          path: .tdlib-cache
+          key: ${{ runner.os }}-tdlib-android-26-arm-v1-${{ hashFiles('scripts/prepare_tdlib.sh', 'app/build.gradle') }}
 
       - name: Install native build dependencies
         run: |
@@ -58,6 +70,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager --install \
+            "platforms;android-35" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
             "ndk;28.2.13676358" \
@@ -75,6 +88,37 @@ jobs:
             exit 1
           fi
 
+      - name: Configure optional release signing
+        shell: bash
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
+            echo "No production keystore secret configured; generating an ephemeral test keystore."
+            keytool -genkeypair -v \
+              -keystore "$GITHUB_WORKSPACE/burgundy-test-signing.jks" \
+              -storetype JKS \
+              -storepass "burgundy-test-2026" \
+              -keypass "burgundy-test-2026" \
+              -alias burgundy-test \
+              -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
+              -validity 3650 \
+              -dname "CN=Burgundy Test Signing, OU=Development, O=Burgundy, C=RU" \
+              -noprompt
+            chmod 600 "$GITHUB_WORKSPACE/burgundy-test-signing.jks"
+            echo "SIGNING_STORE_FILE=$GITHUB_WORKSPACE/burgundy-test-signing.jks" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=burgundy-test-2026" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=burgundy-test" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=burgundy-test-2026" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          if [[ -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "Release signing needs ANDROID_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD." >&2
+            exit 1
+          fi
+          install -d -m 700 "$RUNNER_TEMP/burgundy-signing"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/burgundy-signing/release.keystore"
+          chmod 600 "$RUNNER_TEMP/burgundy-signing/release.keystore"
+          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/burgundy-signing/release.keystore" >> "$GITHUB_ENV"
+
       - name: Build debug and release APKs
         run: |
           chmod +x gradlew scripts/prepare_tdlib.sh
@@ -82,11 +126,11 @@ jobs:
 
       - name: Verify both TDLib native libraries
         run: |
-          test -s app/build/generated/tdlib/jniLibs/armeabi-v7a/libtdjsonjava.so
-          test -s app/build/generated/tdlib/jniLibs/arm64-v8a/libtdjsonjava.so
-          file app/build/generated/tdlib/jniLibs/armeabi-v7a/libtdjsonjava.so
-          file app/build/generated/tdlib/jniLibs/arm64-v8a/libtdjsonjava.so
-          cat app/build/generated/tdlib/TDLIB-BUILD-INFO.txt
+          test -s "$BURGUNDY_TDLIB_OUTPUT/jniLibs/armeabi-v7a/libtdjsonjava.so"
+          test -s "$BURGUNDY_TDLIB_OUTPUT/jniLibs/arm64-v8a/libtdjsonjava.so"
+          file "$BURGUNDY_TDLIB_OUTPUT/jniLibs/armeabi-v7a/libtdjsonjava.so"
+          file "$BURGUNDY_TDLIB_OUTPUT/jniLibs/arm64-v8a/libtdjsonjava.so"
+          cat "$BURGUNDY_TDLIB_OUTPUT/TDLIB-BUILD-INFO.txt"
 
       - name: Upload installable debug APKs
         uses: actions/upload-artifact@v4
@@ -96,18 +140,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload release APKs (unsigned)
+      - name: Upload release APKs
         uses: actions/upload-artifact@v4
         with:
-          name: Burgundy-release-APKs-unsigned
+          name: Burgundy-release-APKs
           path: app/build/outputs/apk/release/**/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 14
 
       - name: Upload TDLib build information
         uses: actions/upload-artifact@v4
         with:
           name: Burgundy-TDLib-build-info
-          path: app/build/generated/tdlib/TDLIB-BUILD-INFO.txt
+          path: .tdlib-cache/output/TDLIB-BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 14
