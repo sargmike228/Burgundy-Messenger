@@ -1,0 +1,17 @@
+{
+  "@type": "message",
+  "id": 51,
+  "chat_id": 9,
+  "date": 1798588860,
+  "is_outgoing": true,
+  "content": {
+    "@type": "messageGroupCall",
+    "is_active": true,
+    "was_missed": false,
+    "is_video": false,
+    "duration": 0,
+    "other_participant_ids": [
+      { "@type": "messageSenderUser", "user_id": 1001 }
+    ]
+  }
+}

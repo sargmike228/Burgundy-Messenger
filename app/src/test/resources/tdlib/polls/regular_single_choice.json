@@ -1,0 +1,18 @@
+{
+  "@type": "messagePoll",
+  "poll": {
+    "id": 91001,
+    "question": {"@type": "formattedText", "text": "Which season?", "entities": []},
+    "options": [
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Spring", "entities": []}, "voter_count": 4, "vote_percentage": 40, "is_chosen": true, "is_being_chosen": false},
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Autumn", "entities": []}, "voter_count": 6, "vote_percentage": 60, "is_chosen": false, "is_being_chosen": false}
+    ],
+    "total_voter_count": 10,
+    "recent_voter_ids": [],
+    "is_anonymous": true,
+    "type": {"@type": "pollTypeRegular", "allow_multiple_answers": false},
+    "open_period": 0,
+    "close_date": 0,
+    "is_closed": false
+  }
+}

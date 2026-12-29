@@ -1,0 +1,18 @@
+{
+  "@type": "messagePoll",
+  "poll": {
+    "id": 91003,
+    "question": {"@type": "formattedText", "text": "Which planet is known as the Red Planet?", "entities": []},
+    "options": [
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Venus", "entities": []}, "voter_count": 2, "vote_percentage": 20, "is_chosen": false, "is_being_chosen": false},
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Mars", "entities": []}, "voter_count": 8, "vote_percentage": 80, "is_chosen": true, "is_being_chosen": false}
+    ],
+    "total_voter_count": 10,
+    "recent_voter_ids": [],
+    "is_anonymous": true,
+    "type": {"@type": "pollTypeQuiz", "correct_option_ids": [1], "explanation": {"@type": "formattedText", "text": "Mars appears red because of iron oxide on its surface.", "entities": []}},
+    "open_period": 0,
+    "close_date": 1767000000,
+    "is_closed": true
+  }
+}

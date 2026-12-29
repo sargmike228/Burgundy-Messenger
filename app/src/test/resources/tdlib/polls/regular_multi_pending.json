@@ -1,0 +1,18 @@
+{
+  "@type": "messagePoll",
+  "poll": {
+    "id": 91002,
+    "question": {"@type": "formattedText", "text": "Select all that apply", "entities": []},
+    "options": [
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Option A", "entities": []}, "voter_count": 0, "vote_percentage": 0, "is_chosen": true, "is_being_chosen": true},
+      {"@type": "pollOption", "text": {"@type": "formattedText", "text": "Option B", "entities": []}, "voter_count": 0, "vote_percentage": 0, "is_chosen": false, "is_being_chosen": false}
+    ],
+    "total_voter_count": 0,
+    "recent_voter_ids": [],
+    "is_anonymous": false,
+    "type": {"@type": "pollTypeRegular", "allow_multiple_answers": true},
+    "open_period": 0,
+    "close_date": 0,
+    "is_closed": false
+  }
+}
