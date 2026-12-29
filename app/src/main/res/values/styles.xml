@@ -3,7 +3,7 @@
         <item name="colorPrimary">@color/burgundy_primary</item>
         <item name="colorPrimaryVariant">@color/burgundy_surface</item>
         <item name="colorSecondary">@color/burgundy_primary_light</item>
-        <item name="android:colorAccent">@color/burgundy_primary_light</item>
+        <item name="android:colorAccent">@color/burgundy_primary</item>
         <item name="android:windowBackground">@color/burgundy_bg</item>
         <item name="android:statusBarColor">@color/burgundy_bg</item>
         <item name="android:navigationBarColor">@color/burgundy_bg</item>
@@ -11,5 +11,6 @@
         <item name="android:fontFamily">sans</item>
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
     </style>
 </resources>
