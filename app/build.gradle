@@ -17,17 +17,25 @@ def tdlibOut = file(providers.environmentVariable('BURGUNDY_TDLIB_OUTPUT')
 def tdlibWork = file(providers.environmentVariable('BURGUNDY_TDLIB_WORK')
         .orElse("$rootDir/.tdlib-cache/work").get())
 
-def signingValues = [
-        storeFile: providers.environmentVariable('SIGNING_STORE_FILE').orNull,
-        storePassword: providers.environmentVariable('SIGNING_STORE_PASSWORD').orNull,
-        keyAlias: providers.environmentVariable('SIGNING_KEY_ALIAS').orNull,
-        keyPassword: providers.environmentVariable('SIGNING_KEY_PASSWORD').orNull
-]
-def hasAnySigningValue = signingValues.values().any { it != null && !it.isEmpty() }
-def hasCompleteSigningValues = signingValues.values().every { it != null && !it.isEmpty() }
-if (hasAnySigningValue && !hasCompleteSigningValues) {
-    throw new GradleException('Release signing requires SIGNING_STORE_FILE, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD.')
+// Local signing configuration is read from an ignored root-level file.
+// CI can override every value through environment variables backed by GitHub Secrets.
+def signingPropertiesFile = rootProject.file('signing.properties')
+def signingProperties = new Properties()
+if (signingPropertiesFile.isFile()) {
+    signingPropertiesFile.withInputStream { signingProperties.load(it) }
 }
+def signingValue = { String propertyName, String environmentName, String defaultValue = null ->
+    def environmentValue = providers.environmentVariable(environmentName).orNull
+    def propertiesValue = signingProperties.getProperty(propertyName)
+    environmentValue ?: propertiesValue ?: defaultValue
+}
+def signingValues = [
+        storeFile: signingValue('storeFile', 'SIGNING_STORE_FILE', rootProject.file('burgundy-release.jks').absolutePath),
+        storePassword: signingValue('storePassword', 'SIGNING_STORE_PASSWORD'),
+        keyAlias: signingValue('keyAlias', 'SIGNING_KEY_ALIAS', 'burgundy-release'),
+        keyPassword: signingValue('keyPassword', 'SIGNING_KEY_PASSWORD')
+]
+def releaseKeystoreFile = rootProject.file(signingValues.storeFile)
 
 android {
     namespace 'com.burgundy.messenger'
@@ -75,13 +83,11 @@ android {
     }
 
     signingConfigs {
-        if (hasCompleteSigningValues) {
-            releaseFromEnvironment {
-                storeFile file(signingValues.storeFile)
-                storePassword signingValues.storePassword
-                keyAlias signingValues.keyAlias
-                keyPassword signingValues.keyPassword
-            }
+        release {
+            storeFile releaseKeystoreFile
+            storePassword signingValues.storePassword ?: ''
+            keyAlias signingValues.keyAlias ?: 'burgundy-release'
+            keyPassword signingValues.keyPassword ?: ''
         }
     }
 
@@ -93,9 +99,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            if (hasCompleteSigningValues) {
-                signingConfig signingConfigs.releaseFromEnvironment
-            }
+            signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -125,3 +129,23 @@ tasks.register('prepareTdlib', Exec) {
 tasks.matching { it.name == 'preBuild' }.configureEach {
     dependsOn tasks.named('prepareTdlib')
 }
+
+tasks.register('validateReleaseSigning') {
+    group = 'verification'
+    description = 'Checks that the root-level release keystore and credentials are available.'
+    doLast {
+        def missing = []
+        if (!releaseKeystoreFile.isFile()) missing << "keystore file: ${releaseKeystoreFile}"
+        if (!signingValues.storePassword) missing << 'storePassword (signing.properties or SIGNING_STORE_PASSWORD)'
+        if (!signingValues.keyAlias) missing << 'keyAlias (signing.properties or SIGNING_KEY_ALIAS)'
+        if (!signingValues.keyPassword) missing << 'keyPassword (signing.properties or SIGNING_KEY_PASSWORD)'
+        if (!missing.isEmpty()) {
+            throw new GradleException('Release signing is not configured. Missing: ' + missing.join(', ') + '. See signing.properties.example.')
+        }
+    }
+}
+
+tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
+    dependsOn tasks.named('validateReleaseSigning')
+}
+
