@@ -1,31 +1,29 @@
 package com.burgundy.messenger.model;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import static org.junit.Assert.*;
 
-public final class MessageCapabilitiesTest {
-    @Test public void defaultsAreFalse() {
-        MessageCapabilities c = new MessageCapabilities(false, false, false, false, false, false, false, false);
-        assertFalse(c.canBeEdited);
-        assertFalse(c.canBeDeleted);
-        assertFalse(c.canBeForwarded);
-        assertFalse(c.canBeReplied);
-        assertFalse(c.canGetViewers);
-        assertFalse(c.canGetStatistics);
-        assertFalse(c.canReport);
-        assertFalse(c.canPin);
+public class MessageCapabilitiesTest {
+    @Test public void readsChecklistPermissionFromServerProperties() throws Exception {
+        MessageCapabilities capabilities = MessageCapabilities.fromTdlib(new JSONObject(
+                "{\"@type\":\"messageProperties\","
+                        + "\"can_be_replied\":true,\"can_be_copied\":true,"
+                        + "\"can_be_pinned\":false,\"can_be_saved\":true,"
+                        + "\"can_mark_tasks_as_done\":true,\"can_be_edited\":true}"));
+        assertTrue(capabilities.canBeReplied);
+        assertTrue(capabilities.canBeCopied);
+        assertFalse(capabilities.canBePinned);
+        assertTrue(capabilities.canBeSaved);
+        assertTrue(capabilities.canMarkChecklistTasksAsDone);
+        assertTrue(capabilities.canBeEdited);
     }
 
-    @Test public void allTrue() {
-        MessageCapabilities c = new MessageCapabilities(true, true, true, true, true, true, true, true);
-        assertTrue(c.canBeEdited);
-        assertTrue(c.canBeDeleted);
-        assertTrue(c.canBeForwarded);
-        assertTrue(c.canBeReplied);
-        assertTrue(c.canGetViewers);
-        assertTrue(c.canGetStatistics);
-        assertTrue(c.canReport);
-        assertTrue(c.canPin);
+    @Test public void emptyCapabilitiesDoNotGrantActions() {
+        MessageCapabilities capabilities = MessageCapabilities.none();
+        assertFalse(capabilities.canMarkChecklistTasksAsDone);
+        assertFalse(capabilities.canBeEdited);
+        assertFalse(capabilities.canBePinned);
     }
 }
