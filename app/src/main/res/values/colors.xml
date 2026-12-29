@@ -1,0 +1,12 @@
+<resources>
+    <color name="burgundy_bg">#13090E</color>
+    <color name="burgundy_surface">#211119</color>
+    <color name="burgundy_surface_2">#2B1722</color>
+    <color name="burgundy_primary">#9D3157</color>
+    <color name="burgundy_primary_light">#D58AA2</color>
+    <color name="burgundy_text">#F7EDF1</color>
+    <color name="burgundy_muted">#B89FAA</color>
+    <color name="burgundy_divider">#3B2630</color>
+    <color name="burgundy_outgoing">#653044</color>
+    <color name="burgundy_incoming">#2A1A22</color>
+</resources>
