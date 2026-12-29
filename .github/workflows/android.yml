@@ -39,10 +39,13 @@ jobs:
           cache: gradle
 
       - name: Restore TDLib native build cache
+        id: tdlib-cache
         uses: actions/cache@v4
         with:
           path: .tdlib-cache
-          key: ${{ runner.os }}-tdlib-android-26-arm-v1-${{ hashFiles('scripts/prepare_tdlib.sh', 'app/build.gradle') }}
+          key: ${{ runner.os }}-tdlib-android-26-ndk28-v2-${{ hashFiles('scripts/prepare_tdlib.sh') }}
+          restore-keys: |
+            ${{ runner.os }}-tdlib-android-26-ndk28-v2-
 
       - name: Install native build dependencies
         run: |
@@ -88,41 +91,52 @@ jobs:
             exit 1
           fi
 
-      - name: Configure optional release signing
+      - name: Restore release signing keystore
         shell: bash
         run: |
           if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
-            echo "No production keystore secret configured; generating an ephemeral test keystore."
-            keytool -genkeypair -v \
-              -keystore "$GITHUB_WORKSPACE/burgundy-test-signing.jks" \
-              -storetype JKS \
-              -storepass "burgundy-test-2026" \
-              -keypass "burgundy-test-2026" \
-              -alias burgundy-test \
-              -keyalg RSA -keysize 2048 -sigalg SHA256withRSA \
-              -validity 3650 \
-              -dname "CN=Burgundy Test Signing, OU=Development, O=Burgundy, C=RU" \
-              -noprompt
-            chmod 600 "$GITHUB_WORKSPACE/burgundy-test-signing.jks"
-            echo "SIGNING_STORE_FILE=$GITHUB_WORKSPACE/burgundy-test-signing.jks" >> "$GITHUB_ENV"
-            echo "SIGNING_STORE_PASSWORD=burgundy-test-2026" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_ALIAS=burgundy-test" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_PASSWORD=burgundy-test-2026" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          if [[ -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
-            echo "Release signing needs ANDROID_KEYSTORE_BASE64, SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS and SIGNING_KEY_PASSWORD." >&2
+            echo "Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64. Release builds must use the Burgundy release keystore." >&2
             exit 1
           fi
-          install -d -m 700 "$RUNNER_TEMP/burgundy-signing"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/burgundy-signing/release.keystore"
-          chmod 600 "$RUNNER_TEMP/burgundy-signing/release.keystore"
-          echo "SIGNING_STORE_FILE=$RUNNER_TEMP/burgundy-signing/release.keystore" >> "$GITHUB_ENV"
+          if [[ -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
+            echo "Missing release signing secrets: SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS or SIGNING_KEY_PASSWORD." >&2
+            exit 1
+          fi
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/burgundy-release.jks"
+          test -s "$GITHUB_WORKSPACE/burgundy-release.jks"
+          chmod 600 "$GITHUB_WORKSPACE/burgundy-release.jks"
+          echo "SIGNING_STORE_FILE=$GITHUB_WORKSPACE/burgundy-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build TDLib native libraries
+        run: |
+          chmod +x gradlew scripts/prepare_tdlib.sh
+          ./gradlew --no-daemon --stacktrace prepareTdlib
+
+      # Save the expensive native build before Java/Android compilation starts.
+      # This preserves TDLib even when a later application compile or test fails.
+      - name: Save TDLib native build cache
+        if: steps.tdlib-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .tdlib-cache
+          key: ${{ runner.os }}-tdlib-android-26-ndk28-v2-${{ hashFiles('scripts/prepare_tdlib.sh') }}
 
       - name: Build debug and release APKs
         run: |
-          chmod +x gradlew scripts/prepare_tdlib.sh
           ./gradlew --no-daemon --stacktrace clean assembleDebug assembleRelease
+
+      - name: Verify release APK signatures
+        shell: bash
+        run: |
+          mapfile -d '' RELEASE_APKS < <(find app/build/outputs/apk/release -type f -name '*.apk' -print0)
+          if [[ ${#RELEASE_APKS[@]} -eq 0 ]]; then
+            echo "No release APKs were produced." >&2
+            exit 1
+          fi
+          for apk in "${RELEASE_APKS[@]}"; do
+            echo "Verifying signature: $apk"
+            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
+          done
 
       - name: Verify both TDLib native libraries
         run: |
