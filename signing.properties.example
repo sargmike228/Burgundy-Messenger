@@ -1,6 +1,7 @@
-# Copy to signing.properties in the project root.
-# Keep signing.properties and burgundy-release.jks private; never commit them.
-storeFile=burgundy-release.jks
-storePassword=PUT_YOUR_STORE_PASSWORD_HERE
-keyAlias=burgundy-release
-keyPassword=PUT_YOUR_KEY_PASSWORD_HERE
+# Copy this file to signing.properties and fill in real values.
+# Never commit signing.properties or the keystore file.
+
+storeFile=../path/to/your-release.jks
+storePassword=your-store-password
+keyAlias=your-key-alias
+keyPassword=your-key-password
