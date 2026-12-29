@@ -62,6 +62,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.burgundy.messenger.BurgundyApp;
 import com.burgundy.messenger.R;
 import com.burgundy.messenger.core.TdLibManager;
 import com.burgundy.messenger.model.ChatItem;
