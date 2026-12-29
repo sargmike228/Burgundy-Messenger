@@ -1,26 +1,30 @@
 package com.burgundy.messenger.model;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
-import java.util.List;
+import java.util.Arrays;
+import java.util.Collections;
 
 import static org.junit.Assert.*;
 
-public final class MessageReactionMapperTest {
-    @Test public void mapsEmojiReaction() throws Exception {
-        JSONObject reaction = new JSONObject()
-                .put("@type", "messageReaction")
-                .put("type", new JSONObject().put("@type", "reactionTypeEmoji").put("emoji", "👍"))
-                .put("total_count", 5)
-                .put("is_chosen", true);
-        List<?> list = MessageReactionMapper.fromJsonArray(new JSONArray().put(reaction));
-        assertEquals(1, list.size());
+public class MessageReactionMapperTest {
+    @Test public void keepsOrderDeduplicatesAndExcludesPremiumAndCustomEmoji() throws Exception {
+        JSONObject response = new JSONObject("{\"@type\":\"availableReactions\"," +
+                "\"top_reactions\":[" +
+                "{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"👍\"}}," +
+                "{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"❤️\"}}," +
+                "{\"needs_premium\":true,\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"🔥\"}}," +
+                "{\"type\":{\"@type\":\"reactionTypeCustomEmoji\",\"custom_emoji_id\":\"42\"}}]," +
+                "\"recent_reactions\":[{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"👍\"}}]," +
+                "\"popular_reactions\":[{\"type\":{\"@type\":\"reactionTypeEmoji\",\"emoji\":\"😂\"}}]}");
+        assertEquals(Arrays.asList("👍", "❤️", "😂"), MessageReactionMapper.availableEmoji(response));
     }
 
-    @Test public void emptyArray() {
-        assertTrue(MessageReactionMapper.fromJsonArray(new JSONArray()).isEmpty());
-        assertTrue(MessageReactionMapper.fromJsonArray(null).isEmpty());
+    @Test public void rejectsUnknownOrUnavailableResponse() throws Exception {
+        assertEquals(Collections.emptyList(), MessageReactionMapper.availableEmoji(
+                new JSONObject("{\"@type\":\"error\",\"code\":400}")));
+        assertEquals(Collections.emptyList(), MessageReactionMapper.availableEmoji(
+                new JSONObject("{\"@type\":\"availableReactions\",\"unavailability_reason\":{\"@type\":\"reactionUnavailabilityReasonUserBlocked\"}}")));
     }
 }
