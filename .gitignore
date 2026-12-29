@@ -4,6 +4,8 @@ build/
 local.properties
 secrets.properties
 keystore.properties
+signing.properties
+signing-info.txt
 *.jks
 *.keystore
 **/build/
