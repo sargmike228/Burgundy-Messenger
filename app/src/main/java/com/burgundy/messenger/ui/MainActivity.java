@@ -80,6 +80,7 @@ import com.burgundy.messenger.ui.conversation.ConversationViewModel;
 import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDeliveryMarkPolicy;
 import com.burgundy.messenger.ui.conversation.MessageBubbleWidthPolicy;
+import com.burgundy.messenger.ui.conversation.MessageTextEntityInteractionPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
@@ -6198,12 +6199,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     h.body.setMaxLines(Integer.MAX_VALUE);
                 }
                 h.body.setVisibility(serviceMessage || contentPresentation.showBody ? View.VISIBLE : View.GONE);
-                boolean hasInteractiveEntities = item.textEntities.stream().anyMatch(entity ->
-                        "textEntityTypeTextUrl".equals(entity.type) || "textEntityTypeUrl".equals(entity.type) ||
-                                "textEntityTypeEmailAddress".equals(entity.type) ||
-                                "textEntityTypePhoneNumber".equals(entity.type) ||
-                                "textEntityTypeMentionName".equals(entity.type) ||
-                                "textEntityTypeSpoiler".equals(entity.type));
+                boolean hasInteractiveEntities =
+                        MessageTextEntityInteractionPolicy.hasInteractiveEntities(item.textEntities);
                 h.body.setMovementMethod(!serviceMessage && hasInteractiveEntities
                         ? LinkMovementMethod.getInstance() : null);
                 h.body.setHighlightColor(Color.TRANSPARENT);
