@@ -68,6 +68,7 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.snackbar.Snackbar;
 
 import com.burgundy.messenger.R;
 import com.burgundy.messenger.BurgundyApp;
@@ -1721,10 +1722,49 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         if (append) messageSearchAdapter.appendItems(results);
         else messageSearchAdapter.setItems(results);
         if (messageSearchEmpty != null) {
+            clearMessageSearchErrorAction();
             boolean empty = messageSearchAdapter.getItemCount() == 0;
             messageSearchEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
             messageSearchEmpty.setText(empty ? "Совпадений не найдено" : "");
         }
+    }
+
+    @Override public void onMessageSearchError(String query, boolean append, String message) {
+        if (!"global_search".equals(currentScreen) || messageSearchAdapter == null
+                || query == null || !query.equals(activeMessageSearchQuery)) return;
+        String safeMessage = message == null || message.trim().isEmpty()
+                ? "Не удалось выполнить поиск. Попробуйте ещё раз." : message;
+        if (append && messageSearchAdapter.getItemCount() > 0 && messageSearchList != null) {
+            Snackbar.make(messageSearchList, safeMessage, Snackbar.LENGTH_LONG)
+                    .setAction("Повторить", v -> {
+                        if ("global_search".equals(currentScreen)
+                                && query.equals(activeMessageSearchQuery)) {
+                            td.loadMoreMessageSearchResults();
+                        }
+                    }).show();
+            return;
+        }
+        if (messageSearchEmpty == null) return;
+        messageSearchEmpty.setText(safeMessage + "\nНажмите, чтобы повторить");
+        messageSearchEmpty.setVisibility(View.VISIBLE);
+        messageSearchEmpty.setClickable(true);
+        messageSearchEmpty.setFocusable(true);
+        messageSearchEmpty.setContentDescription(safeMessage + " Повторить поиск.");
+        messageSearchEmpty.setOnClickListener(v -> {
+            if (!"global_search".equals(currentScreen)
+                    || !query.equals(activeMessageSearchQuery)) return;
+            clearMessageSearchErrorAction();
+            messageSearchEmpty.setText("Ищем сообщения…");
+            td.searchMessages(query);
+        });
+    }
+
+    private void clearMessageSearchErrorAction() {
+        if (messageSearchEmpty == null) return;
+        messageSearchEmpty.setOnClickListener(null);
+        messageSearchEmpty.setClickable(false);
+        messageSearchEmpty.setFocusable(false);
+        messageSearchEmpty.setContentDescription(null);
     }
 
     @Override public void onCallHistory(List<CallHistoryItem> calls, boolean missedOnly) {
@@ -2980,12 +3020,14 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 activeMessageSearchQuery = "";
                 td.closeMessageSearch();
                 if (messageSearchAdapter != null) messageSearchAdapter.setItems(Collections.emptyList());
+                clearMessageSearchErrorAction();
                 messageSearchEmpty.setText("Введите запрос для поиска");
                 messageSearchEmpty.setVisibility(View.VISIBLE);
                 return;
             }
             activeMessageSearchQuery = value;
             messageSearchAdapter.setItems(Collections.emptyList());
+            clearMessageSearchErrorAction();
             messageSearchEmpty.setText("Ищем сообщения…");
             messageSearchEmpty.setVisibility(View.VISIBLE);
             td.searchMessages(value);
@@ -3012,10 +3054,12 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     activeMessageSearchQuery = "";
                     td.closeMessageSearch();
                     if (messageSearchAdapter != null) messageSearchAdapter.setItems(Collections.emptyList());
+                    clearMessageSearchErrorAction();
                     messageSearchEmpty.setText("Введите запрос для поиска");
                     messageSearchEmpty.setVisibility(View.VISIBLE);
                     return;
                 }
+                activeMessageSearchQuery = "";
                 messageSearchRunnable = submitSearch::run;
                 messageSearchHandler.postDelayed(messageSearchRunnable, 420L);
             }

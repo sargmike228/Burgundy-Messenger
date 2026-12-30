@@ -45,6 +45,7 @@ import com.burgundy.messenger.model.ProfilePhotoPageMerger;
 import com.burgundy.messenger.core.tdlib.TdLibRequestManager;
 import com.burgundy.messenger.core.tdlib.TdLibErrorMapper;
 import com.burgundy.messenger.core.tdlib.TdLibUpdateDispatcher;
+import com.burgundy.messenger.core.tdlib.MessageSearchRequestPolicy;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -104,6 +105,7 @@ public final class TdLibManager {
         }
         default void onMessageSearchResults(List<MessageSearchResult> results, String query,
                                             boolean append, boolean hasMore) {}
+        default void onMessageSearchError(String query, boolean append, String message) {}
         void onUserBio(long userId, String bio);
         default void onUserProfile(UserItem user) {}
         default void onUserProfilePhotosPage(long userId, int offset,
@@ -2211,10 +2213,31 @@ public final class TdLibManager {
                 "filter", JSONObject.NULL, "chat_type_filter", JSONObject.NULL,
                 "min_date", 0, "max_date", 0), response -> {
             if (!"foundMessages".equals(response.optString("@type"))) {
+                boolean current;
                 synchronized (messageSearchLock) {
-                    if (generation == messageSearchGeneration) messageSearchLoading = false;
+                    current = MessageSearchRequestPolicy.isCurrentRequest(messageSearchVisible,
+                            messageSearchGeneration, generation, messageSearchQuery, query);
+                    if (current) messageSearchLoading = false;
                 }
-                if ("error".equals(response.optString("@type"))) handleError(response);
+                if (!current) return;
+                String errorMessage = "Не удалось выполнить поиск. Попробуйте ещё раз.";
+                if ("error".equals(response.optString("@type"))) {
+                    TdLibErrorMapper.Result mapped = TdLibErrorMapper.map(response);
+                    if (!mapped.expected && mapped.kind != TdLibErrorMapper.Kind.GENERAL
+                            && mapped.kind != TdLibErrorMapper.Kind.NONE
+                            && mapped.userMessage != null && !mapped.userMessage.trim().isEmpty()) {
+                        errorMessage = mapped.userMessage;
+                    }
+                }
+                final String message = errorMessage;
+                main.post(() -> {
+                    synchronized (messageSearchLock) {
+                        if (!MessageSearchRequestPolicy.isCurrentRequest(messageSearchVisible,
+                                messageSearchGeneration, generation, messageSearchQuery, query)) return;
+                    }
+                    Listener l = listener;
+                    if (l != null) l.onMessageSearchError(query, append, message);
+                });
                 return;
             }
             JSONArray messages = response.optJSONArray("messages");
@@ -2229,15 +2252,16 @@ public final class TdLibManager {
             String nextOffset = response.optString("next_offset", "");
             boolean hasMore = !nextOffset.isEmpty() && !nextOffset.equals(offset) && !results.isEmpty();
             synchronized (messageSearchLock) {
-                if (generation != messageSearchGeneration) return;
+                if (!MessageSearchRequestPolicy.isCurrentRequest(messageSearchVisible,
+                        messageSearchGeneration, generation, messageSearchQuery, query)) return;
                 messageSearchLoading = false;
                 messageSearchNextOffset = hasMore ? nextOffset : "";
                 messageSearchHasMore = hasMore;
             }
             main.post(() -> {
                 Listener l = listener;
-                if (l != null && messageSearchVisible && messageSearchGeneration == generation
-                        && query.equals(messageSearchQuery)) {
+                if (l != null && MessageSearchRequestPolicy.isCurrentRequest(messageSearchVisible,
+                        messageSearchGeneration, generation, messageSearchQuery, query)) {
                     l.onMessageSearchResults(results, query, append, hasMore);
                 }
             });
