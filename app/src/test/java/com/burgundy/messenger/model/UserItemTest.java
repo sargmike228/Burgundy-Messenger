@@ -28,6 +28,19 @@ public class UserItemTest {
         assertEquals(42L, photo.id);
     }
 
+    @Test public void staleAvatarDownloadDoesNotReplaceCurrentPhoto() {
+        UserItem current = new UserItem(42L, "Alex", "alex", "Alex", "", "",
+                "в сети", true, 23, "");
+
+        UserItem staleResult = current.withAvatarPath(17, "/cache/old-avatar.jpg");
+        UserItem currentResult = current.withAvatarPath(23, "/cache/current-avatar.jpg");
+
+        assertSame(current, staleResult);
+        assertEquals("", staleResult.avatarPath);
+        assertEquals("/cache/current-avatar.jpg", currentResult.avatarPath);
+        assertEquals(23, currentResult.avatarFileId);
+    }
+
     @Test public void nullStringValuesAreNormalized() {
         UserItem user = new UserItem(1L, null, null, null, null, null,
                 null, false, -4, null);

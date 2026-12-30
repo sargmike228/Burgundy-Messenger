@@ -39,6 +39,12 @@ public final class UserItem {
                 statusText, online, avatarFileId, path);
     }
 
+    /** Applies a downloaded path only when it still belongs to this user's current Telegram photo. */
+    public UserItem withAvatarPath(int sourceFileId, String path) {
+        if (sourceFileId != avatarFileId) return this;
+        return withAvatarPath(path);
+    }
+
     public UserItem withStatus(String status, boolean isOnline) {
         return new UserItem(id, name, username, firstName, lastName, phoneNumber,
                 status, isOnline, avatarFileId, avatarPath);

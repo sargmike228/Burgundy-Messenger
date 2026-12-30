@@ -134,6 +134,7 @@ public final class TdLibManager {
     private final TdLibUpdateDispatcher updateDispatcher;
     private static final int CHAT_PAGE_SIZE = 100;
     private final Map<Integer, Boolean> pendingFileDownloads = new ConcurrentHashMap<>();
+    private final Set<Integer> activeFileDownloads = ConcurrentHashMap.newKeySet();
     private final Map<Integer, Long> pendingContactAvatarDownloads = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Long>> pendingChatAvatarDownloads = new ConcurrentHashMap<>();
     private final Set<Integer> activeChatAvatarDownloads = ConcurrentHashMap.newKeySet();
@@ -497,9 +498,21 @@ public final class TdLibManager {
         long total = file.optLong("size");
         boolean active = local.optBoolean("is_downloading_active");
         boolean completed = local.optBoolean("is_downloading_completed");
+        boolean failed = false;
+        if (completed) {
+            activeFileDownloads.remove(fileId);
+        } else if (active) {
+            activeFileDownloads.add(fileId);
+        } else if (activeFileDownloads.remove(fileId)) {
+            failed = pendingFileDownloads.remove(fileId) != null;
+        }
+        boolean notifyFailure = failed;
         main.post(() -> {
             Listener l = listener;
-            if (l != null) l.onFileDownloadProgress(fileId, downloaded, total, active, completed);
+            if (l != null) {
+                l.onFileDownloadProgress(fileId, downloaded, total, active, completed);
+                if (notifyFailure) l.onFileDownloadFailed(fileId);
+            }
         });
     }
 
@@ -892,6 +905,7 @@ public final class TdLibManager {
         String path = local.optString("path");
         if (path.isEmpty()) return;
         pendingFileDownloads.remove(fileId);
+        activeFileDownloads.remove(fileId);
         main.post(() -> {
             Listener l = listener;
             if (l != null) l.onFileDownloaded(fileId, path);
@@ -3174,8 +3188,9 @@ public final class TdLibManager {
         if (path.isEmpty()) return;
         pendingContactAvatarDownloads.remove(fileId);
         UserItem user = contactUserCache.get(userId);
-        if (user != null) {
-            contactUserCache.put(userId, user.withAvatarPath(path));
+        if (user == null || user.avatarFileId != fileId) return;
+        UserItem updated = user.withAvatarPath(fileId, path);
+        if (updated != user && contactUserCache.replace(userId, user, updated)) {
             publishVisibleContactSnapshot();
         }
     }
@@ -3709,6 +3724,7 @@ public final class TdLibManager {
                 reportDownloadedFile(response);
             } else if ("error".equals(response.optString("@type"))) {
                 pendingFileDownloads.remove(fileId);
+                activeFileDownloads.remove(fileId);
                 main.post(() -> {
                     Listener l = listener;
                     if (l != null) l.onFileDownloadFailed(fileId);

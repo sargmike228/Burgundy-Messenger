@@ -112,6 +112,7 @@ dependencies {
     implementation 'androidx.core:core:1.15.0'
     implementation 'androidx.activity:activity:1.9.3'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'androidx.arch.core:core-testing:2.2.0'
 }
 
 def tdlibScript = file("$rootDir/scripts/prepare_tdlib.sh")
@@ -148,4 +149,3 @@ tasks.register('validateReleaseSigning') {
 tasks.matching { it.name == 'preReleaseBuild' }.configureEach {
     dependsOn tasks.named('validateReleaseSigning')
 }
-

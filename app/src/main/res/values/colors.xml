@@ -1,18 +1,19 @@
 <resources>
-    <color name="burgundy_bg">#000000</color>
-    <color name="burgundy_surface">#1C1C1E</color>
-    <color name="burgundy_surface_2">#242426</color>
-    <color name="burgundy_surface_elevated">#2D2D30</color>
-    <color name="burgundy_divider">#303033</color>
-    <color name="burgundy_text">#FFFFFF</color>
-    <color name="burgundy_muted">#8E8E93</color>
-    <color name="burgundy_primary">#4F8EF7</color>
-    <color name="burgundy_primary_pressed">#3977DF</color>
-    <color name="burgundy_primary_light">#74ABFF</color>
+    <!-- Burgundy dark palette: warm neutral surfaces with a restrained wine accent. -->
+    <color name="burgundy_bg">#111012</color>
+    <color name="burgundy_surface">#1C191B</color>
+    <color name="burgundy_surface_2">#241F22</color>
+    <color name="burgundy_surface_elevated">#30282C</color>
+    <color name="burgundy_divider">#3A3236</color>
+    <color name="burgundy_text">#F9F5F6</color>
+    <color name="burgundy_muted">#A99EA3</color>
+    <color name="burgundy_primary">#87304D</color>
+    <color name="burgundy_primary_pressed">#6F263F</color>
+    <color name="burgundy_primary_light">#D98DA4</color>
     <color name="burgundy_brand">#87304D</color>
-    <color name="burgundy_outgoing">#20344F</color>
-    <color name="burgundy_incoming">#242426</color>
-    <color name="burgundy_destructive">#FF453A</color>
-    <color name="burgundy_success">#30D158</color>
-    <color name="burgundy_warning">#FF9F0A</color>
+    <color name="burgundy_outgoing">#4A2633</color>
+    <color name="burgundy_incoming">#241F22</color>
+    <color name="burgundy_destructive">#FF6B63</color>
+    <color name="burgundy_success">#78D69B</color>
+    <color name="burgundy_warning">#FFC06B</color>
 </resources>

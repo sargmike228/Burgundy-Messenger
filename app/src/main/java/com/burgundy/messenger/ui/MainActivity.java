@@ -128,14 +128,15 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity implements TdLibManager.Listener,
         TdLibManager.InviteLinkListener {
-    private static final int BG = Color.rgb(0, 0, 0);
-    private static final int SURFACE = Color.rgb(28, 28, 30);
-    private static final int SURFACE_2 = Color.rgb(36, 36, 38);
-    private static final int ACCENT = Color.rgb(79, 142, 247);
-    private static final int ACCENT_LIGHT = Color.rgb(116, 171, 255);
-    private static final int TEXT = Color.rgb(255, 255, 255);
-    private static final int MUTED = Color.rgb(142, 142, 147);
-    private static final int DIVIDER = Color.rgb(48, 48, 51);
+    private static final int BG = Color.rgb(17, 16, 18);
+    private static final int SURFACE = Color.rgb(28, 25, 27);
+    private static final int SURFACE_2 = Color.rgb(36, 31, 34);
+    private static final int ACCENT = Color.rgb(135, 48, 77);
+    private static final int ACCENT_LIGHT = Color.rgb(217, 141, 164);
+    private static final int OUTGOING = Color.rgb(74, 38, 51);
+    private static final int TEXT = Color.rgb(249, 245, 246);
+    private static final int MUTED = Color.rgb(169, 158, 163);
+    private static final int DIVIDER = Color.rgb(58, 50, 54);
     private static final int BRAND_BURGUNDY = Color.rgb(135, 48, 77);
 
     private TdLibManager td;
@@ -5957,7 +5958,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             h.bubble.setLayoutParams(bubbleParams);
             h.bubble.setRadius(dp(serviceMessage ? 0 : 17));
             h.bubble.setCardBackgroundColor(serviceMessage ? Color.TRANSPARENT
-                    : item.outgoing ? 0xFF20344F : SURFACE_2);
+                    : item.outgoing ? OUTGOING : SURFACE_2);
 
             h.inlineKeyboard.removeAllViews();
             BotKeyboard keyboard = item.botKeyboard;
@@ -6828,7 +6829,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         PollProgressView(Context context) { super(context); }
         void setProgress(int value, boolean selected, boolean correct) {
             progress = Math.max(0, Math.min(100, value));
-            fillColor = correct ? 0xFF30D158 : selected ? 0xFF4F8EF7 : 0xFF536A8A;
+            fillColor = correct ? 0xFF30D158 : selected ? ACCENT : 0xFF536A8A;
             invalidate();
         }
         @Override protected void onDraw(Canvas canvas) {

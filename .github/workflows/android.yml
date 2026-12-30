@@ -121,6 +121,9 @@ jobs:
           path: .tdlib-cache
           key: ${{ runner.os }}-tdlib-android-26-ndk28-v2-${{ hashFiles('scripts/prepare_tdlib.sh') }}
 
+      - name: Run unit tests
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
       - name: Build debug and release APKs
         run: |
           ./gradlew --no-daemon --stacktrace clean assembleDebug assembleRelease

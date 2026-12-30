@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.Burgundy" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="colorPrimary">@color/burgundy_primary</item>
-        <item name="colorPrimaryVariant">@color/burgundy_surface</item>
+        <item name="colorPrimaryVariant">@color/burgundy_primary_pressed</item>
         <item name="colorSecondary">@color/burgundy_primary_light</item>
         <item name="android:colorAccent">@color/burgundy_primary</item>
         <item name="android:windowBackground">@color/burgundy_bg</item>
