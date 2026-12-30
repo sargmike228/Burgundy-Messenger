@@ -79,6 +79,7 @@ import com.burgundy.messenger.ui.chats.ChatListViewModel;
 import com.burgundy.messenger.ui.conversation.ConversationViewModel;
 import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDeliveryMarkPolicy;
+import com.burgundy.messenger.ui.conversation.MessageBubbleWidthPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
@@ -6308,8 +6309,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     (int) (getResources().getDisplayMetrics().widthPixels * .78f));
             boolean mediaLike = contentPresentation.wide || !item.pollQuestion.isEmpty();
             int naturalTextWidth = measuredMessageContentWidth(h, item, deliveryMark);
-            bubbleParams.width = serviceMessage ? -2 : mediaLike ? maximumBubbleWidth
-                    : Math.max(dp(76), Math.min(maximumBubbleWidth, naturalTextWidth + dp(26)));
+            bubbleParams.width = MessageBubbleWidthPolicy.width(serviceMessage, mediaLike,
+                    maximumBubbleWidth, naturalTextWidth, dp(76), dp(26));
             h.bubble.setLayoutParams(bubbleParams);
             h.bubble.setRadius(dp(serviceMessage ? 0 : 17));
             h.bubble.setCardBackgroundColor(serviceMessage ? Color.TRANSPARENT
