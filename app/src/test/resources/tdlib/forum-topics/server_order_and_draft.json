@@ -1,0 +1,58 @@
+{
+  "@type": "forumTopics",
+  "total_count": 2,
+  "topics": [
+    {
+      "@type": "forumTopic",
+      "info": {
+        "@type": "forumTopicInfo",
+        "forum_topic_id": 1,
+        "name": "General",
+        "creation_date": 0,
+        "is_general": true,
+        "is_hidden": true,
+        "is_closed": true
+      },
+      "last_message": null,
+      "order": 100,
+      "unread_count": 0,
+      "is_pinned": false
+    },
+    {
+      "@type": "forumTopic",
+      "info": {
+        "@type": "forumTopicInfo",
+        "forum_topic_id": 9,
+        "name": "Обсуждение",
+        "creation_date": 1700000000,
+        "is_general": false,
+        "is_hidden": false,
+        "is_closed": false
+      },
+      "last_message": null,
+      "order": 300,
+      "unread_count": 4,
+      "is_pinned": true,
+      "draft_message": {
+        "@type": "draftMessage",
+        "date": 1700000200,
+        "input_message_text": {
+          "@type": "inputMessageText",
+          "text": {
+            "@type": "formattedText",
+            "text": "Черновик темы",
+            "entities": []
+          },
+          "clear_draft": false,
+          "disable_web_page_preview": false
+        },
+        "reply_to": {
+          "@type": "inputMessageReplyToMessage",
+          "message_id": 55,
+          "quote": null,
+          "checklist_task_id": 0
+        }
+      }
+    }
+  ]
+}

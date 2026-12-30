@@ -1,1 +1,1 @@
-{"@type":"replyMarkupShowKeyboard","one_time":false,"resize_keyboard":true,"rows":[[{"text":"Menu"}]]}
+{"@type":"replyMarkupShowKeyboard","is_persistent":true,"one_time":false,"resize_keyboard":true,"rows":[[{"text":"Menu"}]]}

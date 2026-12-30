@@ -1,7 +1,10 @@
 package com.burgundy.messenger.data.repository;
 
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
+
 import com.burgundy.messenger.ui.conversation.ConversationViewModel;
 
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -10,6 +13,8 @@ import java.util.List;
 import static org.junit.Assert.assertEquals;
 
 public class MessageRepositoryDispatchTest {
+    @Rule public final InstantTaskExecutorRule instantExecutorRule = new InstantTaskExecutorRule();
+
     private static final class RecordingRepository implements MessageRepository {
         final List<String> calls = new ArrayList<>();
         @Override public void openChat(long chatId, int topicId, long fromMessageId) {

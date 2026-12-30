@@ -136,7 +136,17 @@ public final class ServiceMessageDescriptor {
                 title = content.optBoolean("is_hidden") ? "Тема форума скрыта" : "Тема форума показана";
                 break;
             case "messageCall": {
-                title = content.optBoolean("is_video") ? "Видеозвонок" : "Аудиозвонок";
+                boolean video = content.optBoolean("is_video");
+                JSONObject discardReason = content.optJSONObject("discard_reason");
+                String reasonType = discardReason == null ? "" : discardReason.optString("@type");
+                String mediaCall = video ? "видеозвонок" : "аудиозвонок";
+                if ("callDiscardReasonMissed".equals(reasonType)) {
+                    title = "Пропущенный " + mediaCall;
+                } else if ("callDiscardReasonDeclined".equals(reasonType)) {
+                    title = "Отклонён " + mediaCall;
+                } else {
+                    title = video ? "Видеозвонок" : "Аудиозвонок";
+                }
                 int duration = Math.max(0, content.optInt("duration"));
                 detail = duration > 0 ? "Длительность: " + formatDuration(duration) : "";
                 break;
@@ -153,9 +163,22 @@ public final class ServiceMessageDescriptor {
                 detail = duration > 0 ? "Длительность: " + formatDuration(duration) : "";
                 break;
             }
-            case "messageGroupCall":
-                title = "Событие группового звонка";
+            case "messageGroupCall": {
+                boolean missed = content.optBoolean("was_missed");
+                boolean video = content.optBoolean("is_video");
+                title = (missed ? "Пропущенный " : "") + "групповой "
+                        + (video ? "видеозвонок" : "аудиозвонок");
+                int duration = Math.max(0, content.optInt("duration"));
+                if (duration > 0) detail = "Длительность: " + formatDuration(duration);
+                JSONArray participants = content.optJSONArray("other_participant_ids");
+                int participantCount = participants == null ? 0 : participants.length();
+                if (participantCount > 0) {
+                    String participantsText = countWithRussianNoun(participantCount,
+                            " другой участник", " других участника", " других участников");
+                    detail = detail.isEmpty() ? participantsText : detail + " · " + participantsText;
+                }
                 break;
+            }
             case "messageInviteVideoChatParticipants":
                 title = "Приглашены участники видеочата";
                 userCount = readUserCount(content);
@@ -237,9 +260,14 @@ public final class ServiceMessageDescriptor {
             case "messageRefundedUpgradedGift":
                 title = "Обновлённый подарок возвращён";
                 break;
-            case "messageUpgradedGift":
+            case "messageUpgradedGift": {
                 title = "Подарок обновлён";
+                JSONObject origin = content.optJSONObject("origin");
+                if (origin != null && "upgradedGiftOriginUpgrade".equals(origin.optString("@type"))) {
+                    referencedMessageId = Math.max(0L, origin.optLong("gift_message_id"));
+                }
                 break;
+            }
             case "messageUpgradedGiftPurchaseOffer":
                 title = "Получено предложение о подарке";
                 break;

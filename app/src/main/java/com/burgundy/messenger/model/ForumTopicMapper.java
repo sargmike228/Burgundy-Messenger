@@ -41,7 +41,7 @@ public final class ForumTopicMapper {
         if (topic == null) return null;
         JSONObject info = topic.optJSONObject("info");
         if (info == null) return null;
-        long id = info.optLong("forum_topic_id");
+        long id = info.optLong("forum_topic_id", info.optLong("message_thread_id"));
         if (id <= 0) return null;
 
         JSONObject lastMessage = topic.optJSONObject("last_message");

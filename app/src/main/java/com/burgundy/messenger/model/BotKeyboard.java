@@ -144,6 +144,10 @@ public final class BotKeyboard {
                     JSONObject buttonType = button.optJSONObject("type");
                     if (buttonType == null) continue;
                     String rawType = buttonType.optString("@type");
+                    JSONObject targetChat = buttonType.optJSONObject("target_chat");
+                    boolean inCurrentChat = buttonType.optBoolean("in_current_chat")
+                            || (targetChat != null
+                            && "targetChatCurrent".equals(targetChat.optString("@type")));
                     String payload = firstNonEmpty(buttonType, "data", "payload");
                     String url = firstNonEmpty(buttonType, "url");
                     String query = firstNonEmpty(buttonType, "query");
@@ -151,7 +155,7 @@ public final class BotKeyboard {
                     String style = styleObject == null ? "" : styleObject.optString("@type",
                             styleObject.optString("name", ""));
                     row.add(new Button(button.optString("text"), rawType, payload, url, query,
-                            style, buttonType.optBoolean("in_current_chat"),
+                            style, inCurrentChat,
                             button.optLong("icon_custom_emoji_id"),
                             buttonType.optBoolean("force_regular"),
                             buttonType.optBoolean("force_quiz"), rowIndex, columnIndex));

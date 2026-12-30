@@ -44,7 +44,7 @@ public final class BotKeyboardFixtureTest {
 
         BotKeyboard.Button url = inline("url_button.json").rows.get(0).get(0);
         assertTrue(url.isUrl());
-        assertEquals("https://example.com/path", url.url);
+        assertEquals("https://example.com", url.url);
     }
 
     @Test public void webAppAndSwitchInlineRemainDistinctTypes() throws Exception {

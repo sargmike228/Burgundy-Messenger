@@ -1,8 +1,11 @@
 package com.burgundy.messenger.ui.chats;
 
+import androidx.arch.core.executor.testing.InstantTaskExecutorRule;
+
 import com.burgundy.messenger.data.repository.ChatListRepository;
 import com.burgundy.messenger.model.ChatItem;
 
+import org.junit.Rule;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -15,6 +18,8 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class ChatListViewModelTest {
+    @Rule public final InstantTaskExecutorRule instantExecutorRule = new InstantTaskExecutorRule();
+
     private static ChatItem chat(long id, String title, String preview, boolean group,
                                  boolean channel, boolean archived, int unread,
                                  boolean markedUnread, long folderOrder) {

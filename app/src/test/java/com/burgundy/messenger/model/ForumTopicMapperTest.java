@@ -24,7 +24,8 @@ public final class ForumTopicMapperTest {
     }
 
     @Test public void mapsServerMetadataAndSortsByServerOrder() throws Exception {
-        List<ForumTopicItem> topics = ForumTopicMapper.fromResponse(fixture("mixed_topics.json"));
+        List<ForumTopicItem> topics = ForumTopicMapper.fromResponse(
+                fixture("server_order_and_draft.json"));
         assertEquals(2, topics.size());
         assertEquals(9L, topics.get(0).id);
         assertEquals("Обсуждение", topics.get(0).name);
@@ -41,6 +42,14 @@ public final class ForumTopicMapperTest {
         assertTrue(general.isHidden);
         assertTrue(general.isClosed);
         assertEquals(0L, general.lastMessageDate);
+    }
+
+    @Test public void mapsLegacyMessageThreadIdWhenForumTopicIdIsAbsent() throws Exception {
+        List<ForumTopicItem> topics = ForumTopicMapper.fromResponse(fixture("mixed_topics.json"));
+        assertEquals(3, topics.size());
+        assertEquals(3L, topics.get(0).id);
+        assertEquals(2L, topics.get(1).id);
+        assertEquals(1L, topics.get(2).id);
     }
 
     @Test public void invalidResponseReturnsEmptyList() throws Exception {
