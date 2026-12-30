@@ -78,6 +78,7 @@ import com.burgundy.messenger.data.repository.TdLibChatListRepository;
 import com.burgundy.messenger.ui.chats.ChatListViewModel;
 import com.burgundy.messenger.ui.conversation.ConversationViewModel;
 import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
+import com.burgundy.messenger.ui.conversation.MessageDeliveryMarkPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
@@ -6290,10 +6291,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 h.mediaPanel.setOnClickListener(null);
                 h.mediaAction.setOnClickListener(null);
             }
-            String deliveryMark = "sending".equals(item.deliveryState) ? "  ◌"
-                    : item.deliveryState.startsWith("failed") ? "  !"
-                    : "read".equals(item.deliveryState) ? "  ✓✓"
-                    : item.outgoing ? "  ✓" : "";
+            String deliveryMark = MessageDeliveryMarkPolicy.marker(item.outgoing, item.deliveryState);
             h.time.setText(item.time + deliveryMark);
             h.time.setVisibility(serviceMessage ? View.GONE : View.VISIBLE);
             h.reactions.setText(item.reactionSummary);
