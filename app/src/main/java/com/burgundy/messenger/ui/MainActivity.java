@@ -4708,6 +4708,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         String preview = item.text == null || item.text.trim().isEmpty()
                 ? messageContentLabel(item.contentType) : item.text.trim();
         if (preview.length() > 112) preview = preview.substring(0, 109) + "…";
+        final String replyPreview = preview;
         TextView snippet = label(preview, 14, TEXT, false);
         snippet.setMaxLines(2);
         snippet.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -4762,7 +4763,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         if (actions.canBeReplied) {
             options.add(new MessageActionOption("Ответить", false, () -> {
                 replyToMessageId = item.id;
-                replyBanner.setText("Ответ на: " + preview);
+                replyBanner.setText("Ответ на: " + replyPreview);
                 replyBanner.setVisibility(View.VISIBLE);
                 String currentDraftText = messageInput.getText().toString();
                 persistLocalChatDraft(targetChatId, currentForumTopicId, currentDraftText, replyToMessageId);
