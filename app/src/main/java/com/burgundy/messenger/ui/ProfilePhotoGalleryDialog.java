@@ -143,11 +143,16 @@ final class ProfilePhotoGalleryDialog extends Dialog {
         requestedFiles.remove(fileId);
         ProfilePhotoItem photo = currentPhoto();
         ProfilePhotoItem.Size large = photo == null ? null : chooseSize(photo, false);
-        if (large != null && large.fileId == fileId && progress != null) {
+        if (large != null && ProfilePhotoRetryPolicy.canRetry(large.fileId, fileId)
+                && progress != null) {
             progress.setVisibility(View.GONE);
             if (emptyMessage != null) {
                 emptyMessage.setText("Не удалось загрузить фотографию. Нажмите, чтобы повторить.");
                 emptyMessage.setVisibility(View.VISIBLE);
+                emptyMessage.setClickable(true);
+                emptyMessage.setFocusable(true);
+                emptyMessage.setContentDescription("Не удалось загрузить фотографию. Нажмите, чтобы повторить.");
+                emptyMessage.setOnClickListener(v -> retryPhotoDownload(fileId));
             }
         }
     }
@@ -326,6 +331,7 @@ final class ProfilePhotoGalleryDialog extends Dialog {
 
     private void renderCurrentPhoto() {
         if (closed || image == null) return;
+        clearPhotoDownloadRetry();
         renderGeneration++;
         int generation = renderGeneration;
         ProfilePhotoItem photo = currentPhoto();
@@ -376,6 +382,25 @@ final class ProfilePhotoGalleryDialog extends Dialog {
 
     private ProfilePhotoItem currentPhoto() {
         return currentIndex >= 0 && currentIndex < photos.size() ? photos.get(currentIndex) : null;
+    }
+
+    private void retryPhotoDownload(int failedFileId) {
+        if (closed || emptyMessage == null || progress == null) return;
+        ProfilePhotoItem photo = currentPhoto();
+        ProfilePhotoItem.Size large = photo == null ? null : chooseSize(photo, false);
+        if (large == null || !ProfilePhotoRetryPolicy.canRetry(large.fileId, failedFileId)) return;
+        clearPhotoDownloadRetry();
+        emptyMessage.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
+        requestFile(large);
+    }
+
+    private void clearPhotoDownloadRetry() {
+        if (emptyMessage == null) return;
+        emptyMessage.setOnClickListener(null);
+        emptyMessage.setClickable(false);
+        emptyMessage.setFocusable(false);
+        emptyMessage.setContentDescription(null);
     }
 
     private void requestFile(ProfilePhotoItem.Size size) {
