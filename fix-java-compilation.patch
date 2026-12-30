@@ -1,0 +1,120 @@
+diff --git a/app/src/main/java/com/burgundy/messenger/core/TdLibManager.java b/app/src/main/java/com/burgundy/messenger/core/TdLibManager.java
+--- a/app/src/main/java/com/burgundy/messenger/core/TdLibManager.java
++++ b/app/src/main/java/com/burgundy/messenger/core/TdLibManager.java
+@@ -1,5 +1,6 @@
+ package com.burgundy.messenger.core;
+ 
++import com.burgundy.messenger.BurgundyApp;
+ import android.content.Context;
+ import android.content.SharedPreferences;
+ import android.os.Build;
+@@ -1254,8 +1255,8 @@
+         if (value.trim().isEmpty()) {
+             clearChatDraftMessage(chatId, forumTopicId);
+             return;
+         }
+-        JSONObject replyTo = replyToMessageId > 0
++        Object replyTo = replyToMessageId > 0
+                 ? object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
+                         "quote", JSONObject.NULL, "checklist_task_id", 0)
+                 : JSONObject.NULL;
+@@ -1829,14 +1830,14 @@
+         if (chatId == selectedChatId && forumTopicId == selectedForumTopicId
+                 && forumTopicId > 0 && selectedForumTopicClosed) {
+             postError("Эта тема форума закрыта. Отправка сообщений недоступна.");
+             return;
+         }
+-        JSONObject reply = JSONObject.NULL;
++        Object reply = JSONObject.NULL;
+         if (replyToMessageId > 0) {
+             reply = object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
+                     "quote", JSONObject.NULL, "checklist_task_id", 0, "poll_option_id", "");
+         }
+-        JSONObject options = JSONObject.NULL;
++        Object options = JSONObject.NULL;
+         if (sendDate > 0) {
+             options = object("@type", "messageSendOptions",
+                     "suggested_post_info", JSONObject.NULL,
+@@ -2245,7 +2246,7 @@
+         String clean = query == null ? "" : query.trim();
+         if (clean.isEmpty()) return;
+         int topicId = selectedTopicForChat(chatId);
+-        JSONObject topic = topicId > 0
++        Object topic = topicId > 0
+                 ? object("@type", "messageTopicForum", "forum_topic_id", topicId)
+                 : JSONObject.NULL;
+         request("searchChatMessages", object("chat_id", chatId, "topic_id", topic,
+diff --git a/app/src/main/java/com/burgundy/messenger/ui/MainActivity.java b/app/src/main/java/com/burgundy/messenger/ui/MainActivity.java
+--- a/app/src/main/java/com/burgundy/messenger/ui/MainActivity.java
++++ b/app/src/main/java/com/burgundy/messenger/ui/MainActivity.java
+@@ -71,3 +71,4 @@
+ 
+ import com.burgundy.messenger.R;
++import com.burgundy.messenger.BurgundyApp;
+ import com.burgundy.messenger.core.TdLibManager;
+@@ -211,4 +212,5 @@
+     private RecyclerView contactsList;
+     private ContactsAdapter contactsAdapter;
+     private TextView contactsEmpty;
++    private String contactsSearchQuery = "";
+     private RecyclerView callsList;
+@@ -955,5 +957,5 @@
+         if (activeBotCommands.isEmpty()) {
+-            TextView empty = label("Бот не опубликовал список команд.", 14, SECONDARY, false);
++            TextView empty = label("Бот не опубликовал список команд.", 14, MUTED, false);
+             empty.setPadding(0, dp(14), 0, dp(6));
+             content.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+         } else {
+@@ -2662,6 +2664,8 @@
+         filterParams.bottomMargin = dp(12);
+         page.addView(filterScroll, filterParams);
+ 
++        List<ChatItem> initialVisibleChats = chatListViewModel == null
++                ? allChats : chatListViewModel.snapshot().visibleChats;
+         LinearLayout section = new LinearLayout(this);
+         section.setGravity(Gravity.CENTER_VERTICAL);
+         section.setPadding(dp(22), 0, dp(22), dp(8));
+@@ -2677,7 +2680,5 @@
+         chatList.setLayoutManager(new LinearLayoutManager(this));
+         chatList.setClipToPadding(false);
+         chatList.setPadding(0, dp(2), 0, dp(14));
+-        List<ChatItem> initialVisibleChats = chatListViewModel == null
+-                ? allChats : chatListViewModel.snapshot().visibleChats;
+         chatAdapter = new ChatAdapter(initialVisibleChats, item -> openConversation(item));
+         chatList.setAdapter(chatAdapter);
+diff --git a/app/src/main/java/com/burgundy/messenger/model/MessageContentDescriptor.java b/app/src/main/java/com/burgundy/messenger/model/MessageContentDescriptor.java
+--- a/app/src/main/java/com/burgundy/messenger/model/MessageContentDescriptor.java
++++ b/app/src/main/java/com/burgundy/messenger/model/MessageContentDescriptor.java
+@@ -375,3 +375,32 @@
+     public boolean hasLocation() { return ("location".equals(kind) || "venue".equals(kind))
+             && coordinatesAvailable; }
++
++    /** True when this service event provides or can resolve a related message. */
++    public boolean hasRelatedMessageAction() {
++        return referencedMessageId > 0 || requiresRepliedMessageLookup();
++    }
++
++    /** Whether TDLib must be asked for the message related to this service event. */
++    public boolean requiresRepliedMessageLookup() {
++        if (referencedMessageId > 0) return false;
++        switch (tdlibType) {
++            case "messageGameScore":
++            case "messagePaymentSuccessful":
++            case "messageChatSetBackground":
++            case "messageGiveawayCompleted":
++            case "messageChecklistTasksDone":
++            case "messageChecklistTasksAdded":
++            case "messageSuggestedPostApprovalFailed":
++            case "messageSuggestedPostApproved":
++            case "messageSuggestedPostDeclined":
++            case "messageSuggestedPostPaid":
++            case "messageSuggestedPostRefunded":
++            case "messageUpgradedGiftPurchaseOfferRejected":
++            case "messageChatHasProtectedContentToggled":
++                return true;
++            default:
++                return false;
++        }
++    }
++
+     public String signature() {
