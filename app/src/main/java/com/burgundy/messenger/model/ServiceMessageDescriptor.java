@@ -166,7 +166,7 @@ public final class ServiceMessageDescriptor {
             case "messageGroupCall": {
                 boolean missed = content.optBoolean("was_missed");
                 boolean video = content.optBoolean("is_video");
-                title = (missed ? "Пропущенный " : "") + "групповой "
+                title = (missed ? "Пропущенный " : "Групповой ")
                         + (video ? "видеозвонок" : "аудиозвонок");
                 int duration = Math.max(0, content.optInt("duration"));
                 if (duration > 0) detail = "Длительность: " + formatDuration(duration);
