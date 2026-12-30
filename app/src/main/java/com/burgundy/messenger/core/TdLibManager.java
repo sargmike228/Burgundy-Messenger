@@ -221,6 +221,7 @@ public final class TdLibManager {
     public interface MessageIdCallback { void onResult(long messageId); }
     public interface ActionResultCallback { void onResult(boolean success); }
     public interface PollVotersCallback { void onResult(int totalCount, List<PollVoterItem> voters, String error); }
+    public interface ProfilePhotoMutationCallback { void onResult(boolean success, String error); }
 
     private TdLibManager(Context context) {
         app = context.getApplicationContext();
