@@ -69,6 +69,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.burgundy.messenger.R;
+import com.burgundy.messenger.BurgundyApp;
 import com.burgundy.messenger.core.TdLibManager;
 import com.burgundy.messenger.data.repository.TdLibMessageRepository;
 import com.burgundy.messenger.data.repository.TdLibChatListRepository;
@@ -212,6 +213,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private RecyclerView contactsList;
     private ContactsAdapter contactsAdapter;
     private TextView contactsEmpty;
+    private String contactsSearchQuery = "";
     private RecyclerView callsList;
     private CallsAdapter callsAdapter;
     private TextView callsEmpty;
@@ -952,7 +954,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         TextView heading = label("Команды бота", 18, TEXT, true);
         content.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         if (activeBotCommands.isEmpty()) {
-            TextView empty = label("Бот не опубликовал список команд.", 14, SECONDARY, false);
+            TextView empty = label("Бот не опубликовал список команд.", 14, MUTED, false);
             empty.setPadding(0, dp(14), 0, dp(6));
             content.addView(empty, new LinearLayout.LayoutParams(-1, -2));
         } else {
@@ -2664,6 +2666,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         filterParams.bottomMargin = dp(12);
         page.addView(filterScroll, filterParams);
 
+        List<ChatItem> initialVisibleChats = chatListViewModel == null
+                ? allChats : chatListViewModel.snapshot().visibleChats;
         LinearLayout section = new LinearLayout(this);
         section.setGravity(Gravity.CENTER_VERTICAL);
         section.setPadding(dp(22), 0, dp(22), dp(8));
@@ -2678,8 +2682,6 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         chatList.setLayoutManager(new LinearLayoutManager(this));
         chatList.setClipToPadding(false);
         chatList.setPadding(0, dp(2), 0, dp(14));
-        List<ChatItem> initialVisibleChats = chatListViewModel == null
-                ? allChats : chatListViewModel.snapshot().visibleChats;
         chatAdapter = new ChatAdapter(initialVisibleChats, item -> openConversation(item));
         chatList.setAdapter(chatAdapter);
         chatList.addOnScrollListener(new RecyclerView.OnScrollListener() {
