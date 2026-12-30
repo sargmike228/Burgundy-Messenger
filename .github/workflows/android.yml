@@ -1,174 +1,157 @@
-name: Burgundy Android APKs
+name: TDLib Ultra Small Build
 
 on:
   push:
-    branches: [main, master]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: burgundy-android-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
-    name: Build TDLib and Android APKs
+    name: Build Minimal TDLib
     runs-on: ubuntu-24.04
+
     timeout-minutes: 360
+
     env:
-      TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
-      TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-      SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-      SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-      BURGUNDY_TDLIB_WORK: ${{ github.workspace }}/.tdlib-cache/work
-      BURGUNDY_TDLIB_OUTPUT: ${{ github.workspace }}/.tdlib-cache/output
+      NDK_VERSION: 23.2.8568313
 
     steps:
-      - name: Check out Burgundy
-        uses: actions/checkout@v7
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-          cache: gradle
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Restore TDLib native build cache
-        id: tdlib-cache
-        uses: actions/cache@v4
-        with:
-          path: .tdlib-cache
-          key: ${{ runner.os }}-tdlib-android-26-ndk28-v2-${{ hashFiles('scripts/prepare_tdlib.sh') }}
-          restore-keys: |
-            ${{ runner.os }}-tdlib-android-26-ndk28-v2-
+      # Удаляем старые локальные кеши
+      - name: Clean Everything
+        run: |
+          rm -rf ~/.gradle/caches
+          rm -rf ~/.cache/ccache
+          rm -rf td
+          rm -rf dist
+          rm -rf build
+          rm -rf app/build
 
-      - name: Install native build dependencies
+      # Устанавливаем зависимости
+      - name: Install Dependencies
         run: |
           sudo apt-get update
+
           sudo apt-get install -y \
             build-essential \
-            cmake \
-            curl \
-            git \
-            gperf \
-            make \
             ninja-build \
-            perl \
+            cmake \
+            clang \
+            gperf \
             php-cli \
-            unzip \
+            perl \
             wget \
-            which \
-            zip
+            zip \
+            unzip \
+            zlib1g-dev \
+            libssl-dev \
+            openjdk-17-jdk
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
-
-      - name: Install Android SDK packages
+      # Android NDK
+      - name: Install Android NDK
         run: |
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --install \
-            "platforms;android-35" \
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-34" \
-            "build-tools;34.0.0" \
-            "ndk;28.2.13676358" \
-            "cmake;3.22.1"
+            "cmake;3.22.1" \
+            "ndk;$NDK_VERSION"
 
-      - name: Validate Telegram API credentials
-        shell: bash
+      # Свежие исходники TDLib
+      - name: Download TDLib
         run: |
-          if [[ -z "$TELEGRAM_API_ID" || -z "$TELEGRAM_API_HASH" ]]; then
-            echo "Missing GitHub Actions secrets. Add TELEGRAM_API_ID and TELEGRAM_API_HASH in Settings > Secrets and variables > Actions." >&2
-            exit 1
-          fi
-          if [[ ! "$TELEGRAM_API_ID" =~ ^[0-9]+$ ]]; then
-            echo "TELEGRAM_API_ID must contain digits only." >&2
-            exit 1
-          fi
+          git clone --depth 1 \
+            https://github.com/tdlib/td.git td
 
-      - name: Restore release signing keystore
-        shell: bash
+      # OpenSSL только для ARM
+      - name: Build OpenSSL
         run: |
-          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then
-            echo "Missing GitHub Actions secret ANDROID_KEYSTORE_BASE64. Release builds must use the Burgundy release keystore." >&2
-            exit 1
-          fi
-          if [[ -z "$SIGNING_STORE_PASSWORD" || -z "$SIGNING_KEY_ALIAS" || -z "$SIGNING_KEY_PASSWORD" ]]; then
-            echo "Missing release signing secrets: SIGNING_STORE_PASSWORD, SIGNING_KEY_ALIAS or SIGNING_KEY_PASSWORD." >&2
-            exit 1
-          fi
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/burgundy-release.jks"
-          test -s "$GITHUB_WORKSPACE/burgundy-release.jks"
-          chmod 600 "$GITHUB_WORKSPACE/burgundy-release.jks"
-          echo "SIGNING_STORE_FILE=$GITHUB_WORKSPACE/burgundy-release.jks" >> "$GITHUB_ENV"
+          cd td/example/android
 
-      - name: Build TDLib native libraries
+          sed -i \
+            's/for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do/for ABI in arm64-v8a armeabi-v7a ; do/' \
+            build-openssl.sh
+
+          bash build-openssl.sh \
+            "$ANDROID_HOME" \
+            "$NDK_VERSION" \
+            third-party/openssl \
+            OpenSSL_1_1_1w
+
+      # Максимальная оптимизация размера
+      - name: Configure Size Optimization
         run: |
-          chmod +x gradlew scripts/prepare_tdlib.sh
-          ./gradlew --no-daemon --stacktrace prepareTdlib
+          cd td/example/android
 
-      # Save the expensive native build before Java/Android compilation starts.
-      # This preserves TDLib even when a later application compile or test fails.
-      - name: Save TDLib native build cache
-        if: steps.tdlib-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .tdlib-cache
-          key: ${{ runner.os }}-tdlib-android-26-ndk28-v2-${{ hashFiles('scripts/prepare_tdlib.sh') }}
+          sed -i \
+            's/CMAKE_BUILD_TYPE=RelWithDebInfo/CMAKE_BUILD_TYPE=MinSizeRel/g' \
+            build-tdlib.sh
 
-      - name: Run unit tests
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
-
-      - name: Build debug and release APKs
+      # Собираем только две архитектуры
+      - name: Build TDLib
+        env:
+          CFLAGS: "-Oz -ffunction-sections -fdata-sections"
+          CXXFLAGS: "-Oz -ffunction-sections -fdata-sections"
+          LDFLAGS: "-Wl,--gc-sections"
         run: |
-          ./gradlew --no-daemon --stacktrace clean assembleDebug assembleRelease
+          cd td/example/android
 
-      - name: Verify release APK signatures
-        shell: bash
+          bash build-tdlib.sh \
+            "$ANDROID_HOME" \
+            "$NDK_VERSION" \
+            third-party/openssl \
+            c++_static \
+            Java \
+            23 \
+            "arm64-v8a armeabi-v7a"
+
+      # Удаляем отладочные символы
+      - name: Strip Libraries
         run: |
-          mapfile -d '' RELEASE_APKS < <(find app/build/outputs/apk/release -type f -name '*.apk' -print0)
-          if [[ ${#RELEASE_APKS[@]} -eq 0 ]]; then
-            echo "No release APKs were produced." >&2
-            exit 1
-          fi
-          for apk in "${RELEASE_APKS[@]}"; do
-            echo "Verifying signature: $apk"
-            "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --verbose --print-certs "$apk"
-          done
+          set -euo pipefail
 
-      - name: Verify both TDLib native libraries
+          STRIP="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+
+          mkdir -p dist/arm64-v8a
+          mkdir -p dist/armeabi-v7a
+
+          cp td/example/android/tdlib/libs/arm64-v8a/*.so \
+            dist/arm64-v8a/
+
+          cp td/example/android/tdlib/libs/armeabi-v7a/*.so \
+            dist/armeabi-v7a/
+
+          find dist -name "*.so" \
+            -exec "$STRIP" --strip-unneeded {} \;
+
+      # Максимальное ZIP-сжатие
+      - name: Create Ultra Small ZIP
         run: |
-          test -s "$BURGUNDY_TDLIB_OUTPUT/jniLibs/armeabi-v7a/libtdjsonjava.so"
-          test -s "$BURGUNDY_TDLIB_OUTPUT/jniLibs/arm64-v8a/libtdjsonjava.so"
-          file "$BURGUNDY_TDLIB_OUTPUT/jniLibs/armeabi-v7a/libtdjsonjava.so"
-          file "$BURGUNDY_TDLIB_OUTPUT/jniLibs/arm64-v8a/libtdjsonjava.so"
-          cat "$BURGUNDY_TDLIB_OUTPUT/TDLIB-BUILD-INFO.txt"
+          set -euo pipefail
 
-      - name: Upload installable debug APKs
+          cd dist
+
+          zip -9 -X -r \
+            TDLib-Ultra-Small.zip \
+            arm64-v8a \
+            armeabi-v7a
+
+          unzip -t TDLib-Ultra-Small.zip
+
+          echo "FINAL ARCHIVE SIZE:"
+          du -h TDLib-Ultra-Small.zip
+
+      # Отдаём только ZIP
+      - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Burgundy-debug-APKs
-          path: app/build/outputs/apk/debug/**/*.apk
+          name: TDLib-Ultra-Small
+          path: dist/TDLib-Ultra-Small.zip
           if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload release APKs
-        uses: actions/upload-artifact@v4
-        with:
-          name: Burgundy-release-APKs
-          path: app/build/outputs/apk/release/**/*.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload TDLib build information
-        uses: actions/upload-artifact@v4
-        with:
-          name: Burgundy-TDLib-build-info
-          path: .tdlib-cache/output/TDLIB-BUILD-INFO.txt
-          if-no-files-found: error
-          retention-days: 14
+          retention-days: 7
+          compression-level: 0
