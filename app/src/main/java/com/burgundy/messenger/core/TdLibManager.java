@@ -1,5 +1,6 @@
 package com.burgundy.messenger.core;
 
+import com.burgundy.messenger.BurgundyApp;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
@@ -1252,7 +1253,7 @@ public final class TdLibManager {
             clearChatDraftMessage(chatId, forumTopicId);
             return;
         }
-        JSONObject replyTo = replyToMessageId > 0
+        Object replyTo = replyToMessageId > 0
                 ? object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
                         "quote", JSONObject.NULL, "checklist_task_id", 0)
                 : JSONObject.NULL;
@@ -1829,12 +1830,12 @@ public final class TdLibManager {
             postError("Эта тема форума закрыта. Отправка сообщений недоступна.");
             return;
         }
-        JSONObject reply = JSONObject.NULL;
+        Object reply = JSONObject.NULL;
         if (replyToMessageId > 0) {
             reply = object("@type", "inputMessageReplyToMessage", "message_id", replyToMessageId,
                     "quote", JSONObject.NULL, "checklist_task_id", 0, "poll_option_id", "");
         }
-        JSONObject options = JSONObject.NULL;
+        Object options = JSONObject.NULL;
         if (sendDate > 0) {
             options = object("@type", "messageSendOptions",
                     "suggested_post_info", JSONObject.NULL,
@@ -2243,7 +2244,7 @@ public final class TdLibManager {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) return;
         int topicId = selectedTopicForChat(chatId);
-        JSONObject topic = topicId > 0
+        Object topic = topicId > 0
                 ? object("@type", "messageTopicForum", "forum_topic_id", topicId)
                 : JSONObject.NULL;
         request("searchChatMessages", object("chat_id", chatId, "topic_id", topic,
