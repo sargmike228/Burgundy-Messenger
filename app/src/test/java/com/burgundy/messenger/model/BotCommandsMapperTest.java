@@ -88,7 +88,7 @@ public final class BotCommandsMapperTest {
     }
 
     @Test public void acceptsServerSuppliedShortActiveUsernameForRouting() {
-        BotCommandsData.Command command = new BotCommandsData.Command("start", "", "abcd");
-        assertEquals("/start@abcd", command.inputText());
+        BotCommandsData.Command command = new BotCommandsData.Command("start", "", "abcde");
+        assertEquals("/start@abcde", command.inputText());
     }
 }
