@@ -82,6 +82,7 @@ import com.burgundy.messenger.ui.conversation.MessageDeliveryMarkPolicy;
 import com.burgundy.messenger.ui.conversation.MessageBubbleWidthPolicy;
 import com.burgundy.messenger.ui.conversation.MessageTextEntityInteractionPolicy;
 import com.burgundy.messenger.ui.conversation.MessageServiceNoticePolicy;
+import com.burgundy.messenger.ui.conversation.MessageTextEntitySignaturePolicy;
 import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
@@ -6026,7 +6027,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                             && a.pollVotePercentages.equals(b.pollVotePercentages)
                             && a.pollBeingChosenOptions.equals(b.pollBeingChosenOptions)
                             && a.contentDescriptor.signature().equals(b.contentDescriptor.signature())
-                            && textEntitySignature(a.textEntities).equals(textEntitySignature(b.textEntities))
+                            && MessageTextEntitySignaturePolicy.signature(a.textEntities)
+                                    .equals(MessageTextEntitySignaturePolicy.signature(b.textEntities))
                             && keyboardSignature(a.botKeyboard).equals(keyboardSignature(b.botKeyboard));
                 }
             });
@@ -6857,15 +6859,6 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         maximumLine = Math.max(maximumLine,
                 holder.time.getPaint().measureText(item.time + (deliveryMark == null ? "" : deliveryMark)));
         return (int) Math.ceil(maximumLine);
-    }
-
-    private String textEntitySignature(List<TextEntity> entities) {
-        StringBuilder value = new StringBuilder();
-        if (entities != null) for (TextEntity entity : entities) {
-            value.append(entity.offset).append(':').append(entity.length).append(':')
-                    .append(entity.type).append(':').append(entity.argument).append(';');
-        }
-        return value.toString();
     }
 
     private String keyboardSignature(BotKeyboard keyboard) {
