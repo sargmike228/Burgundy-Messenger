@@ -46,7 +46,10 @@ import com.burgundy.messenger.core.tdlib.TdLibRequestManager;
 import com.burgundy.messenger.core.tdlib.TdLibErrorMapper;
 import com.burgundy.messenger.core.tdlib.TdLibUpdateDispatcher;
 import com.burgundy.messenger.core.tdlib.MessageSearchRequestPolicy;
+import com.burgundy.messenger.core.tdlib.OutgoingUploadCleanupPolicy;
 
+import java.io.File;
+import java.io.IOException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -146,6 +149,7 @@ public final class TdLibManager {
     private static final int PROFILE_PHOTO_PAGE_SIZE = 30;
     private final Map<Integer, Boolean> pendingFileDownloads = new ConcurrentHashMap<>();
     private final Set<Integer> activeFileDownloads = ConcurrentHashMap.newKeySet();
+    private final Map<String, File> pendingOutgoingUploadFiles = new ConcurrentHashMap<>();
     private final Map<Integer, Long> pendingContactAvatarDownloads = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Long>> pendingChatAvatarDownloads = new ConcurrentHashMap<>();
     private final Set<Integer> activeChatAvatarDownloads = ConcurrentHashMap.newKeySet();
@@ -266,6 +270,20 @@ public final class TdLibManager {
     /** Detaches an Activity only if it is still the active listener after a configuration change. */
     public void clearListener(Listener expected) {
         if (listener == expected) listener = null;
+    }
+
+    /** Tracks an app-cache upload source; it is deleted only after TDLib confirms the remote copy. */
+    public void trackOutgoingUploadFile(String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        try {
+            File cache = app.getCacheDir().getCanonicalFile();
+            File upload = new File(path).getCanonicalFile();
+            String cachePrefix = cache.getPath() + File.separator;
+            if (!upload.isFile() || !upload.getPath().startsWith(cachePrefix)) return;
+            pendingOutgoingUploadFiles.put(upload.getPath(), upload);
+        } catch (IOException error) {
+            Log.w(TAG, "Could not track outgoing upload source", error);
+        }
     }
 
     public synchronized void start() {
@@ -508,10 +526,32 @@ public final class TdLibManager {
         JSONObject file = update.optJSONObject("file");
         if (file != null) {
             reportFileProgress(file);
+            reportOutgoingUploadCompleted(file);
             reportDownloadedFile(file);
             reportContactAvatarDownloaded(file);
             reportChatAvatarDownloaded(file);
             reportSelfProfilePhotoDownloaded(file);
+        }
+    }
+
+    private void reportOutgoingUploadCompleted(JSONObject file) {
+        JSONObject remote = file.optJSONObject("remote");
+        JSONObject local = file.optJSONObject("local");
+        if (remote == null || local == null || !remote.optBoolean("is_uploading_completed")) return;
+        String localPath = local.optString("path", "");
+        if (localPath.isEmpty()) return;
+        try {
+            String updatePath = new File(localPath).getCanonicalPath();
+            File tracked = pendingOutgoingUploadFiles.get(updatePath);
+            if (tracked == null || !OutgoingUploadCleanupPolicy.shouldDeleteAfterUpload(
+                    tracked.getPath(), updatePath, remote.optBoolean("is_uploading_completed"))) return;
+            if (!tracked.exists() || tracked.delete()) {
+                pendingOutgoingUploadFiles.remove(updatePath, tracked);
+            } else {
+                Log.w(TAG, "Could not delete completed outgoing upload source: " + updatePath);
+            }
+        } catch (IOException error) {
+            Log.w(TAG, "Could not resolve completed outgoing upload path", error);
         }
     }
 

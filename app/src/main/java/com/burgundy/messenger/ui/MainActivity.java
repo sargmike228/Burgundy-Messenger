@@ -169,7 +169,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private MessageAdapter messageAdapter;
     private EditText messageInput;
     private EditText loginInput;
-    private ActivityResultLauncher<String> attachmentPicker;
+    private ActivityResultLauncher<String[]> attachmentPicker;
     private ActivityResultLauncher<String> profilePhotoPicker;
     private ActivityResultLauncher<String> saveFilePicker;
     private ActivityResultLauncher<String> storyPicker;
@@ -264,6 +264,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private final Handler contactsSearchHandler = new Handler();
     private Runnable contactsSearchRunnable;
     private final ExecutorService avatarExecutor = Executors.newFixedThreadPool(2);
+    private final ExecutorService attachmentIoExecutor = Executors.newSingleThreadExecutor();
     private final LruCache<String, Bitmap> avatarBitmapCache = new LruCache<String, Bitmap>(12 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
     };
@@ -356,7 +357,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             restoredMessageOffset = state.getInt("burgundy.message_offset", 0);
             restoreScrollPending = restoredChatId != 0 && restoredMessagePosition >= 0;
         }
-        attachmentPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), this::sendAttachment);
+        attachmentPicker = registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::sendAttachment);
         profilePhotoPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), this::setProfilePhoto);
         saveFilePicker = registerForActivityResult(new ActivityResultContracts.CreateDocument("*/*"),
                 this::saveDownloadedFile);
@@ -540,6 +541,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         contactsSearchHandler.removeCallbacksAndMessages(null);
         serviceMessageLookupsInFlight.clear();
         avatarExecutor.shutdownNow();
+        attachmentIoExecutor.shutdownNow();
         chatActionHandler.removeCallbacksAndMessages(null);
         audioProgressHandler.removeCallbacksAndMessages(null);
         if (activeMediaDialog != null) {
@@ -1215,6 +1217,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             String mimeType = getContentResolver().getType(storyUri);
             boolean isVideo = mimeType != null && mimeType.startsWith("video/");
             new Thread(() -> {
+                File copy = null;
                 try {
                     String extension = mimeType == null ? null
                             : MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
@@ -1222,7 +1225,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     if (!outgoingDir.isDirectory() && !outgoingDir.mkdirs()) {
                         throw new IOException("Could not create story cache");
                     }
-                    File copy = File.createTempFile("story-", extension == null ? ".bin" : "." + extension,
+                    copy = File.createTempFile("story-", extension == null ? ".bin" : "." + extension,
                             outgoingDir);
                     try (InputStream input = getContentResolver().openInputStream(storyUri);
                          FileOutputStream output = new FileOutputStream(copy)) {
@@ -1231,11 +1234,15 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                         int count;
                         while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
                     }
+                    td.trackOutgoingUploadFile(copy.getAbsolutePath());
                     td.postStory(chat.id, copy.getAbsolutePath(), isVideo, "");
                     runOnUiThread(() -> Toast.makeText(this,
                             "История отправляется", Toast.LENGTH_SHORT).show());
                 } catch (IOException | SecurityException error) {
                     android.util.Log.e("Burgundy", "Could not prepare story", error);
+                    if (copy != null && copy.exists() && !copy.delete()) {
+                        android.util.Log.w("Burgundy", "Could not delete incomplete story copy");
+                    }
                     runOnUiThread(() -> Toast.makeText(this,
                             "Не удалось подготовить историю", Toast.LENGTH_LONG).show());
                 }
@@ -2410,7 +2417,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     }
 
     private void sendSharedAttachment(ChatItem target, Uri uri) {
-        new Thread(() -> {
+        attachmentIoExecutor.execute(() -> {
+            File copy = null;
             try {
                 String mimeType = getContentResolver().getType(uri);
                 String extension = mimeType == null ? null
@@ -2419,7 +2427,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 if (!outgoingDir.isDirectory() && !outgoingDir.mkdirs()) {
                     throw new IOException("Could not create outgoing attachment directory");
                 }
-                File copy = File.createTempFile("share-", extension == null ? ".bin" : "." + extension,
+                copy = File.createTempFile("share-", extension == null ? ".bin" : "." + extension,
                         outgoingDir);
                 try (InputStream input = getContentResolver().openInputStream(uri);
                      FileOutputStream output = new FileOutputStream(copy)) {
@@ -2428,19 +2436,24 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     int count;
                     while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
                 }
-                if ("image/gif".equals(mimeType)) td.sendAnimation(target.id, copy.getAbsolutePath(), "");
-                else if (mimeType != null && mimeType.startsWith("image/")) td.sendPhoto(target.id, copy.getAbsolutePath());
-                else if (mimeType != null && mimeType.startsWith("video/")) td.sendVideo(target.id, copy.getAbsolutePath());
-                else if (mimeType != null && mimeType.startsWith("audio/")) td.sendAudio(target.id, copy.getAbsolutePath());
-                else td.sendDocument(target.id, copy.getAbsolutePath());
+                String uploadPath = copy.getAbsolutePath();
+                td.trackOutgoingUploadFile(uploadPath);
+                if ("image/gif".equals(mimeType)) td.sendAnimation(target.id, uploadPath, "");
+                else if (mimeType != null && mimeType.startsWith("image/")) td.sendPhoto(target.id, uploadPath);
+                else if (mimeType != null && mimeType.startsWith("video/")) td.sendVideo(target.id, uploadPath);
+                else if (mimeType != null && mimeType.startsWith("audio/")) td.sendAudio(target.id, uploadPath);
+                else td.sendDocument(target.id, uploadPath);
                 runOnUiThread(() -> Toast.makeText(this,
                         "Отправлено в «" + target.title + "»", Toast.LENGTH_SHORT).show());
             } catch (IOException | SecurityException error) {
                 android.util.Log.e("Burgundy", "Could not send shared attachment", error);
+                if (copy != null && copy.exists() && !copy.delete()) {
+                    android.util.Log.w("Burgundy", "Could not delete incomplete shared attachment copy");
+                }
                 runOnUiThread(() -> Toast.makeText(this,
                         "Не удалось отправить общий файл", Toast.LENGTH_LONG).show());
             }
-        }, "burgundy-share-send").start();
+        });
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -4259,11 +4272,12 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 return;
             }
             new AlertDialog.Builder(this).setTitle("Вложение")
-                .setItems(new String[]{"Фото/видео", "Аудио или файл", "Записать голосовое",
+                .setItems(new String[]{"Фото и видео", "Аудио и документы", "Записать голосовое",
                     "Создать опрос", "Отправить контакт", "Стикеры", "Короткое видео",
                     "Геопозиция"}, (dialog, which) -> {
-                    if (which == 0) attachmentPicker.launch("*/*");
-                    else if (which == 1) attachmentPicker.launch("*/*");
+                    if (which == 0) attachmentPicker.launch(new String[]{"image/*", "video/*"});
+                    else if (which == 1) attachmentPicker.launch(new String[]{
+                            "audio/*", "application/*", "text/*"});
                     else if (which == 2) toggleVoiceRecording();
                     else if (which == 3) showCreatePoll();
                     else if (which == 4) showShareContactDialog();
@@ -4519,37 +4533,62 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
     private void sendAttachment(Uri uri) {
         if (uri == null || currentChat == null) return;
-        try {
-            String mimeType = getContentResolver().getType(uri);
-            String extension = mimeType == null ? null : MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
-            File outgoingDir = new File(getCacheDir(), "outgoing");
-            if (!outgoingDir.isDirectory() && !outgoingDir.mkdirs()) {
-                throw new IOException("Could not create outgoing attachment directory");
+        long chatId = currentChat.id;
+        attachmentIoExecutor.execute(() -> {
+            File copy = null;
+            try {
+                String mimeType = getContentResolver().getType(uri);
+                String extension = mimeType == null ? null
+                        : MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType);
+                File outgoingDir = new File(getCacheDir(), "outgoing");
+                if (!outgoingDir.isDirectory() && !outgoingDir.mkdirs()) {
+                    throw new IOException("Could not create outgoing attachment directory");
+                }
+                copy = File.createTempFile("upload-", extension == null ? ".bin" : "." + extension,
+                        outgoingDir);
+                try (InputStream input = getContentResolver().openInputStream(uri);
+                     FileOutputStream output = new FileOutputStream(copy)) {
+                    if (input == null) throw new IOException("The selected file could not be opened");
+                    byte[] buffer = new byte[16 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
+                }
+                File prepared = copy;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        if (prepared.exists() && !prepared.delete()) {
+                            android.util.Log.w("Burgundy", "Could not delete unused attachment copy");
+                        }
+                        return;
+                    }
+                    String path = prepared.getAbsolutePath();
+                    if ("image/gif".equals(mimeType)) {
+                        showMediaCaptionDialog(chatId, prepared, false, true);
+                    } else if (mimeType != null && mimeType.startsWith("image/")) {
+                        showMediaCaptionDialog(chatId, prepared, false);
+                    } else if (mimeType != null && mimeType.startsWith("video/")) {
+                        showMediaCaptionDialog(chatId, prepared, true);
+                    } else {
+                        td.trackOutgoingUploadFile(path);
+                        if (mimeType != null && mimeType.startsWith("audio/")) {
+                            td.sendAudio(chatId, path);
+                        } else {
+                            td.sendDocument(chatId, path);
+                        }
+                    }
+                });
+            } catch (IOException | SecurityException error) {
+                android.util.Log.e("Burgundy", "Could not prepare attachment", error);
+                if (copy != null && copy.exists() && !copy.delete()) {
+                    android.util.Log.w("Burgundy", "Could not delete incomplete attachment copy");
+                }
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        Toast.makeText(this, "Не удалось открыть выбранный файл", Toast.LENGTH_LONG).show();
+                    }
+                });
             }
-            File copy = File.createTempFile("upload-", extension == null ? ".bin" : "." + extension, outgoingDir);
-            try (InputStream input = getContentResolver().openInputStream(uri);
-                 FileOutputStream output = new FileOutputStream(copy)) {
-                if (input == null) throw new IOException("The selected file could not be opened");
-                byte[] buffer = new byte[16 * 1024];
-                int count;
-                while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
-            }
-            long chatId = currentChat.id;
-            if ("image/gif".equals(mimeType)) {
-                showMediaCaptionDialog(chatId, copy, false, true);
-            } else if (mimeType != null && mimeType.startsWith("image/")) {
-                showMediaCaptionDialog(chatId, copy, false);
-            } else if (mimeType != null && mimeType.startsWith("video/")) {
-                showMediaCaptionDialog(chatId, copy, true);
-            } else if (mimeType != null && mimeType.startsWith("audio/")) {
-                td.sendAudio(chatId, copy.getAbsolutePath());
-            } else {
-                td.sendDocument(chatId, copy.getAbsolutePath());
-            }
-        } catch (IOException | SecurityException error) {
-            android.util.Log.e("Burgundy", "Could not prepare attachment", error);
-            Toast.makeText(this, "Не удалось открыть выбранный файл", Toast.LENGTH_LONG).show();
-        }
+        });
     }
 
     private void showMediaCaptionDialog(long chatId, File media, boolean video) {
@@ -4571,6 +4610,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 })
                 .setPositiveButton("Отправить", (dialog, which) -> {
                     String text = caption.getText().toString().trim();
+                    td.trackOutgoingUploadFile(media.getAbsolutePath());
                     if (animation) td.sendAnimation(chatId, media.getAbsolutePath(), text);
                     else if (video) td.sendVideo(chatId, media.getAbsolutePath(), text);
                     else td.sendPhoto(chatId, media.getAbsolutePath(), text);
@@ -4810,6 +4850,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         int duration = (int) Math.max(1, (SystemClock.elapsedRealtime() - voiceStartedAt) / 1000);
         replyBanner.setVisibility(View.GONE);
         if (send && voiceFile != null && currentChat != null) {
+            td.trackOutgoingUploadFile(voiceFile.getAbsolutePath());
             td.sendVoice(currentChat.id, voiceFile.getAbsolutePath(), duration);
             Toast.makeText(this, "Голосовое отправляется", Toast.LENGTH_SHORT).show();
         } else if (voiceFile != null) {
