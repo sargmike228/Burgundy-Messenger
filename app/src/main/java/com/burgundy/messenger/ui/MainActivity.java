@@ -77,6 +77,7 @@ import com.burgundy.messenger.data.repository.TdLibMessageRepository;
 import com.burgundy.messenger.data.repository.TdLibChatListRepository;
 import com.burgundy.messenger.ui.chats.ChatListViewModel;
 import com.burgundy.messenger.ui.conversation.ConversationViewModel;
+import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
 import com.burgundy.messenger.model.ChatDraftResolver;
@@ -841,6 +842,10 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         if (currentChat == null || currentChat.id != chatId || messageAdapter == null
                 || (currentForumTopicId > 0 && message.forumTopicId != currentForumTopicId)) return;
         MessageItem previous = findCurrentMessage(message.id);
+        boolean restoreFailedText = messageInput != null &&
+                FailedMessageTextRecoveryPolicy.shouldRestoreComposerText(message.outgoing,
+                        previous == null ? "" : previous.deliveryState, message.deliveryState,
+                        messageInput.length() == 0, message.text);
         if (previous != null && !sameSpoilerContent(previous, message)) {
             // An edited message must not inherit reveal state from its former text/media.
             spoilerStateStore.removeMessage(chatId, message.id);
@@ -850,6 +855,10 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         }
         ConversationViewModel.State next = conversationViewModel.updateExisting(chatId, message);
         if (next != null) currentMessages = new ArrayList<>(next.messages);
+        if (restoreFailedText) {
+            messageInput.setText(message.text);
+            messageInput.setSelection(messageInput.length());
+        }
     }
 
     private MessageItem findCurrentMessage(long messageId) {
@@ -5277,8 +5286,10 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             ChatItem target = allChats.get(index);
             List<Long> ids = new ArrayList<>();
             ids.add(item.id);
-            td.forwardMessages(target.id, sourceChatId, ids);
-            Toast.makeText(this, "Переслано в «" + target.title + "»", Toast.LENGTH_SHORT).show();
+            td.forwardMessages(target.id, sourceChatId, ids, success ->
+                    Toast.makeText(this, success ? "Переслано в «" + target.title + "»"
+                            : "Не удалось переслать сообщение", success ? Toast.LENGTH_SHORT
+                            : Toast.LENGTH_LONG).show());
         }).show();
     }
 

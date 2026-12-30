@@ -1398,6 +1398,15 @@ public final class TdLibManager {
     }
 
     public void forwardMessages(long toChatId, long fromChatId, List<Long> messageIds) {
+        forwardMessages(toChatId, fromChatId, messageIds, null);
+    }
+
+    public void forwardMessages(long toChatId, long fromChatId, List<Long> messageIds,
+                                ActionResultCallback callback) {
+        if (toChatId == 0 || fromChatId == 0 || messageIds == null || messageIds.isEmpty()) {
+            if (callback != null) main.post(() -> callback.onResult(false));
+            return;
+        }
         JSONArray ids = new JSONArray();
         for (Long id : messageIds) ids.put(id);
         JSONObject options = object("@type", "messageSendOptions",
@@ -1410,7 +1419,11 @@ public final class TdLibManager {
                 "sending_id", 0, "only_preview", false);
         request("forwardMessages", object("chat_id", toChatId, "topic_id", JSONObject.NULL,
                 "from_chat_id", fromChatId, "message_ids", ids, "options", options,
-                "send_copy", true, "remove_caption", false), null);
+                "send_copy", true, "remove_caption", false), response -> {
+                    String responseType = response == null ? "" : response.optString("@type");
+                    boolean success = "messages".equals(responseType);
+                    if (callback != null) main.post(() -> callback.onResult(success));
+                });
     }
 
     public void resendMessage(long chatId, long messageId) {
