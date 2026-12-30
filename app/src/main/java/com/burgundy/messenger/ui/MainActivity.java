@@ -81,6 +81,7 @@ import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
 import com.burgundy.messenger.ui.conversation.MessageDeliveryMarkPolicy;
 import com.burgundy.messenger.ui.conversation.MessageBubbleWidthPolicy;
 import com.burgundy.messenger.ui.conversation.MessageTextEntityInteractionPolicy;
+import com.burgundy.messenger.ui.conversation.MessageServiceNoticePolicy;
 import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
@@ -6168,25 +6169,20 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 h.pollContainer.setVisibility(View.GONE);
                 h.pollContainer.removeAllViews();
                 if (serviceMessage) {
-                    String notice = descriptor.title == null ? "Системное событие" : descriptor.title;
-                    if (descriptor.subtitle != null && !descriptor.subtitle.isEmpty()) {
-                        notice += "\n" + descriptor.subtitle;
-                    }
-                    if (descriptor.hasRelatedMessageAction()) {
-                        notice += "\nОткрыть связанное сообщение  ›";
-                    }
-                    h.body.setText(notice);
+                    MessageServiceNoticePolicy.Presentation noticePresentation =
+                            MessageServiceNoticePolicy.present(descriptor.title, descriptor.subtitle,
+                                    descriptor.hasRelatedMessageAction());
+                    h.body.setText(noticePresentation.text);
                     h.body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
-                    h.body.setTextColor(descriptor.hasRelatedMessageAction() ? ACCENT_LIGHT : MUTED);
+                    h.body.setTextColor(noticePresentation.hasRelatedMessageAction ? ACCENT_LIGHT : MUTED);
                     h.body.setGravity(Gravity.CENTER);
                     h.body.setPadding(dp(11), dp(7), dp(11), dp(7));
-                    h.body.setBackground(round(withAlpha(descriptor.hasRelatedMessageAction()
-                            ? ACCENT : DIVIDER, descriptor.hasRelatedMessageAction() ? 102 : 85), 13));
+                    h.body.setBackground(round(withAlpha(noticePresentation.hasRelatedMessageAction
+                            ? ACCENT : DIVIDER, noticePresentation.hasRelatedMessageAction ? 102 : 85), 13));
                     h.body.setMaxWidth(Math.min(dp(300),
                             Math.max(dp(160), getResources().getDisplayMetrics().widthPixels - dp(52))));
                     h.body.setMaxLines(5);
-                    h.body.setContentDescription(descriptor.hasRelatedMessageAction()
-                            ? notice + ". Нажмите, чтобы открыть связанное сообщение" : notice);
+                    h.body.setContentDescription(noticePresentation.contentDescription);
                 } else {
                     h.body.setText(styledMessageText(item));
                     boolean animatedEmoji = "messageAnimatedEmoji".equals(item.contentType);
