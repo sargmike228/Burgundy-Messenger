@@ -41,6 +41,7 @@ import com.burgundy.messenger.model.MessageSearchResult;
 import com.burgundy.messenger.model.PollVoterItem;
 import com.burgundy.messenger.model.ProfilePhotoItem;
 import com.burgundy.messenger.model.ProfilePhotoMapper;
+import com.burgundy.messenger.model.ProfilePhotoPageMerger;
 import com.burgundy.messenger.core.tdlib.TdLibRequestManager;
 import com.burgundy.messenger.core.tdlib.TdLibErrorMapper;
 import com.burgundy.messenger.core.tdlib.TdLibUpdateDispatcher;
@@ -213,6 +214,8 @@ public final class TdLibManager {
         int totalCount;
         boolean loading;
         boolean hasMore = true;
+        ProfilePhotoItem currentPhoto;
+        boolean currentPhotoPrepended;
     }
 
     public interface FolderMutationCallback { void onComplete(boolean success, String error); }
@@ -2605,6 +2608,21 @@ public final class TdLibManager {
     /** Refreshes the server-owned self profile; local preferences are not profile authority. */
     public void refreshProfile() { loadProfile(); }
 
+    public long getSelfUserId() { return selfUserId; }
+
+    /** Loads own history, resolving the authenticated TDLib user first when needed. */
+    public void loadOwnProfilePhotos() {
+        if (selfUserId > 0) {
+            loadUserProfilePhotos(selfUserId);
+            return;
+        }
+        request("getMe", new JSONObject(), response -> {
+            if (!"user".equals(response.optString("@type"))) return;
+            selfUserId = response.optLong("id");
+            if (selfUserId > 0) loadUserProfilePhotos(selfUserId);
+        });
+    }
+
     private void reconcileSelfProfilePhoto(JSONObject user) {
         JSONObject profilePhoto = user.optJSONObject("profile_photo");
         JSONObject smallPhoto = profilePhoto == null ? null : profilePhoto.optJSONObject("small");
@@ -2771,6 +2789,26 @@ public final class TdLibManager {
         });
     }
 
+    public void restoreProfilePhoto(long profilePhotoId, boolean isPublic,
+                                    ProfilePhotoMutationCallback callback) {
+        if (selfUserId <= 0 || profilePhotoId <= 0) {
+            postProfilePhotoMutation(callback, false, "Недопустимый идентификатор фотографии");
+            return;
+        }
+        JSONObject photo = object("@type", "inputChatPhotoPrevious",
+                "chat_photo_id", profilePhotoId);
+        request("setProfilePhoto", object("photo", photo, "is_public", isPublic), response -> {
+            boolean success = "ok".equals(response.optString("@type"));
+            if (success) {
+                loadProfile();
+                long userId = selfUserId;
+                if (userId > 0) loadUserProfilePhotos(userId);
+            }
+            postProfilePhotoMutation(callback, success, success ? ""
+                    : response.optString("message", "Не удалось восстановить фотографию"));
+        });
+    }
+
     /** Starts a fresh, server-authoritative profile-photo history request. */
     public void loadUserProfilePhotos(long userId) {
         if (userId <= 0) return;
@@ -2783,8 +2821,11 @@ public final class TdLibManager {
             state.totalCount = 0;
             state.loading = true;
             state.hasMore = true;
+            state.currentPhoto = null;
+            state.currentPhotoPrepended = false;
         }
-        requestUserProfilePhotosPage(userId, state, generation, 0, false);
+        requestCurrentProfilePhoto(userId, state, generation, () ->
+                requestUserProfilePhotosPage(userId, state, generation, 0, false));
     }
 
     /** Requests the next page only when the prior page is complete and TDLib reports more. */
@@ -2840,25 +2881,66 @@ public final class TdLibManager {
                 return;
             }
 
-            List<ProfilePhotoItem> photos = ProfilePhotoMapper.fromResponse(userId, offset, response);
-            int totalCount = Math.max(0, response.optInt("total_count"));
+            List<ProfilePhotoItem> historyPage =
+                    ProfilePhotoMapper.fromResponse(userId, offset, response);
+            int apiTotalCount = Math.max(0, response.optInt("total_count"));
             int nextOffset = offset + sourcePhotos.length();
-            boolean hasMore = sourcePhotos.length() > 0 && nextOffset < totalCount;
+            ProfilePhotoItem current;
+            boolean previousPrepended;
+            synchronized (state) {
+                if (generation != state.generation) return;
+                current = state.currentPhoto;
+                previousPrepended = state.currentPhotoPrepended;
+            }
+            ProfilePhotoPageMerger.Result merged = ProfilePhotoPageMerger.merge(
+                    offset, historyPage, current, apiTotalCount, previousPrepended);
+            List<ProfilePhotoItem> photos = merged.photos;
+            int displayCount = merged.displayCount;
+            if (offset == 0) {
+                synchronized (state) {
+                    if (generation != state.generation) return;
+                    state.currentPhotoPrepended = merged.currentPhotoPrepended;
+                }
+            }
+            boolean hasMore = sourcePhotos.length() > 0 && nextOffset < apiTotalCount;
             synchronized (state) {
                 if (generation != state.generation) return;
                 state.loading = false;
                 state.nextOffset = nextOffset;
-                state.totalCount = totalCount;
+                state.totalCount = displayCount;
                 state.hasMore = hasMore;
             }
+            final int resolvedDisplayCount = displayCount;
             main.post(() -> {
                 synchronized (state) {
                     if (generation != state.generation) return;
                 }
                 Listener l = listener;
                 if (l != null) l.onUserProfilePhotosPage(userId, offset, photos,
-                        totalCount, appendedPage, hasMore);
+                        resolvedDisplayCount, appendedPage, hasMore);
             });
+        });
+    }
+
+    private void requestCurrentProfilePhoto(long userId, ProfilePhotoPageState state,
+                                            long generation, Runnable completion) {
+        boolean ownProfile = userId == selfUserId;
+        String function = ownProfile ? "getMe" : "getUser";
+        JSONObject parameters = ownProfile ? new JSONObject() : object("user_id", userId);
+        request(function, parameters, response -> {
+            synchronized (state) {
+                if (generation != state.generation) return;
+            }
+            if ("user".equals(response.optString("@type"))) {
+                if (ownProfile) selfUserId = response.optLong("id", selfUserId);
+                ProfilePhotoItem current = ProfilePhotoMapper.fromProfilePhoto(userId,
+                        response.optJSONObject("profile_photo"), 0);
+                synchronized (state) {
+                    if (generation != state.generation) return;
+                    state.currentPhoto = current;
+                }
+            }
+            completion.run();
         });
     }
 

@@ -53,4 +53,30 @@ public final class ProfilePhotoMapper {
         }
         return Collections.unmodifiableList(result);
     }
+
+    /** Maps the separate user.profile_photo object, which getUserProfilePhotos omits. */
+    public static ProfilePhotoItem fromProfilePhoto(long ownerUserId, JSONObject profilePhoto,
+                                                      int position) {
+        if (ownerUserId <= 0 || profilePhoto == null) return null;
+        long photoId = profilePhoto.optLong("id");
+        if (photoId <= 0) return null;
+        List<ProfilePhotoItem.Size> sizes = new ArrayList<>();
+        addProfileSize(sizes, "small", 160, profilePhoto.optJSONObject("small"));
+        addProfileSize(sizes, "big", 640, profilePhoto.optJSONObject("big"));
+        JSONObject minithumbnail = profilePhoto.optJSONObject("minithumbnail");
+        String thumbnailData = minithumbnail == null ? "" : minithumbnail.optString("data");
+        return new ProfilePhotoItem(ownerUserId, photoId, 0L, position, thumbnailData, sizes);
+    }
+
+    private static void addProfileSize(List<ProfilePhotoItem.Size> sizes, String type,
+                                       int dimension, JSONObject file) {
+        if (file == null || file.optInt("id") <= 0) return;
+        JSONObject local = file.optJSONObject("local");
+        sizes.add(new ProfilePhotoItem.Size(type, dimension, dimension, file.optInt("id"),
+                file.optLong("size"), local == null ? 0L
+                : local.optLong("downloaded_prefix_size"),
+                local == null ? "" : local.optString("path"),
+                local != null && local.optBoolean("is_downloading_active"),
+                local != null && local.optBoolean("is_downloading_completed")));
+    }
 }

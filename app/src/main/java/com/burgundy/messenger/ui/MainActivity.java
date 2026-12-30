@@ -39,6 +39,7 @@ import android.text.style.TypefaceSpan;
 import android.text.style.UnderlineSpan;
 import android.text.method.LinkMovementMethod;
 import android.view.Gravity;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -102,6 +103,7 @@ import com.burgundy.messenger.model.CallHistoryItem;
 import com.burgundy.messenger.model.MessageSearchResult;
 import com.burgundy.messenger.model.PollVoterItem;
 import com.burgundy.messenger.ui.theme.AppearancePreferences;
+import com.burgundy.messenger.model.ProfilePhotoItem;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.card.MaterialCardView;
@@ -211,6 +213,18 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private ImageView profileAvatarImage;
     private TextView profileAvatarInitials;
     private TextView viewedUserBio;
+    private static final class ProfilePhotoHistoryState {
+        final ArrayList<ProfilePhotoItem> photos = new ArrayList<>();
+        int totalCount;
+        boolean hasMore;
+        boolean loading;
+    }
+    private final Map<Long, ProfilePhotoHistoryState> profilePhotoHistories = new HashMap<>();
+    private final Map<Integer, String> profilePhotoDownloadedPaths = new HashMap<>();
+    private final Set<Integer> pendingProfilePhotoDownloads = new HashSet<>();
+    private final Map<Long, Integer> profilePhotoLastViewed = new HashMap<>();
+    private ProfilePhotoGalleryDialog profilePhotoGallery;
+    private long profilePhotoGalleryUserId;
     private long viewedUserId;
     private long pendingUserProfileId;
     private long pendingUserProfileChatId;
@@ -1734,6 +1748,38 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         viewedUserBio.setText(bio == null || bio.trim().isEmpty() ? "Нет описания" : bio);
     }
 
+    @Override public void onUserProfilePhotosPage(long userId, int offset,
+                                                   List<ProfilePhotoItem> photos, int totalCount,
+                                                   boolean appendedPage, boolean hasMore) {
+        ProfilePhotoHistoryState state = profilePhotoHistories.computeIfAbsent(userId,
+                ignored -> new ProfilePhotoHistoryState());
+        if (!appendedPage) state.photos.clear();
+        if (photos != null) for (ProfilePhotoItem photo : photos) {
+            boolean duplicate = false;
+            for (ProfilePhotoItem existing : state.photos) {
+                if (existing.photoId == photo.photoId) { duplicate = true; break; }
+            }
+            if (!duplicate) state.photos.add(photo);
+        }
+        state.totalCount = Math.max(0, totalCount);
+        state.hasMore = hasMore;
+        state.loading = false;
+        if (profilePhotoGallery != null && profilePhotoGalleryUserId == userId) {
+            profilePhotoGallery.setPage(state.photos, state.totalCount, appendedPage, state.hasMore);
+        }
+    }
+
+    @Override public void onUserProfilePhotosError(long userId, String message,
+                                                    boolean appendedPage) {
+        ProfilePhotoHistoryState state = profilePhotoHistories.computeIfAbsent(userId,
+                ignored -> new ProfilePhotoHistoryState());
+        state.loading = false;
+        if (profilePhotoGallery == null || profilePhotoGalleryUserId != userId) return;
+        profilePhotoGallery.showError(message);
+        Toast.makeText(this, message == null || message.isEmpty()
+                ? "Не удалось загрузить фотографии профиля" : message, Toast.LENGTH_LONG).show();
+    }
+
     @Override public void onUserProfile(UserItem user) {
         if (user == null || pendingUserProfileId != user.id
                 || !"chat".equals(currentScreen) || currentChat == null
@@ -1784,6 +1830,13 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         mediaDownloadProgress.remove(fileId);
         if (messageAdapter != null) messageAdapter.notifyFileChanged(fileId);
         File file = new File(path);
+        boolean profilePhotoFile = pendingProfilePhotoDownloads.remove(fileId);
+        if (profilePhotoFile && file.isFile()) {
+            profilePhotoDownloadedPaths.put(fileId, file.getAbsolutePath());
+            if (profilePhotoGallery != null) {
+                profilePhotoGallery.setDownloadedFile(fileId, file.getAbsolutePath());
+            }
+        }
         if (!file.isFile()) {
             boolean hadViewer = clearPendingViewerState(fileId);
             if (hadViewer) Toast.makeText(this,
@@ -1804,6 +1857,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             showAudioPlayer(file, startAt == null ? 0 : startAt);
             return;
         }
+        if (profilePhotoFile) return;
         new AlertDialog.Builder(this).setTitle(file.getName())
                 .setItems(new String[]{"Открыть файл", "Сохранить копию на устройстве"}, (dialog, action) -> {
                     if (action == 0) openDownloadedFile(file);
@@ -1813,6 +1867,9 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
     @Override public void onFileDownloadFailed(int fileId) {
         mediaDownloadProgress.remove(fileId);
+        if (pendingProfilePhotoDownloads.remove(fileId) && profilePhotoGallery != null) {
+            profilePhotoGallery.setDownloadFailed(fileId);
+        }
         boolean hadViewer = clearPendingViewerState(fileId);
         if (messageAdapter != null) messageAdapter.notifyFileChanged(fileId);
         if (hadViewer) Toast.makeText(this,
@@ -1906,6 +1963,91 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             android.util.Log.e("Burgundy", "Downloaded file path is outside the configured provider paths", error);
             Toast.makeText(this, "Не удалось безопасно открыть файл", Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void openProfilePhotoGallery(long userId) {
+        if (userId <= 0) {
+            Toast.makeText(this, "Не удалось определить пользователя Telegram", Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (profilePhotoGallery != null && profilePhotoGallery.isShowing()) {
+            profilePhotoGallery.dismiss();
+        }
+        ProfilePhotoHistoryState state = profilePhotoHistories.computeIfAbsent(userId,
+                ignored -> new ProfilePhotoHistoryState());
+        boolean ownProfile = userId == td.getSelfUserId();
+        state.loading = true;
+        ProfilePhotoGalleryDialog gallery = new ProfilePhotoGalleryDialog(this, userId,
+                ownProfile, profilePhotoLastViewed.getOrDefault(userId, 0),
+                new ProfilePhotoGalleryDialog.Listener() {
+                    @Override public void onDownloadFile(int fileId) {
+                        if (fileId <= 0 || !pendingProfilePhotoDownloads.add(fileId)) return;
+                        td.downloadFile(fileId);
+                    }
+
+                    @Override public void onLoadMore() {
+                        if (state.loading) return;
+                        state.loading = true;
+                        if (state.photos.isEmpty()) td.loadUserProfilePhotos(userId);
+                        else td.loadMoreUserProfilePhotos(userId);
+                    }
+
+                    @Override public void onAddPhoto() {
+                        profilePhotoPicker.launch("image/*");
+                    }
+
+                    @Override public void onDeletePhoto(ProfilePhotoItem photo) {
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Удалить фотографию?")
+                                .setMessage("Фотография будет удалена из истории профиля Telegram.")
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Удалить", (dialog, which) ->
+                                        td.deleteUserProfilePhoto(photo.photoId, (success, error) -> {
+                                            String result = success ? "Фотография удалена"
+                                                    : (error == null || error.isEmpty()
+                                                    ? "Не удалось удалить фотографию" : error);
+                                            Toast.makeText(MainActivity.this, result,
+                                                    success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                                        }))
+                                .show();
+                    }
+
+                    @Override public void onRestorePhoto(ProfilePhotoItem photo) {
+                        final boolean[] isPublic = {false};
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle("Восстановить фотографию")
+                                .setMessage("Выберите, будет ли восстановленная фотография публичной.")
+                                .setSingleChoiceItems(new String[]{"Личная", "Публичная"}, 0,
+                                        (dialog, which) -> isPublic[0] = which == 1)
+                                .setNegativeButton("Отмена", null)
+                                .setPositiveButton("Восстановить", (dialog, which) ->
+                                        td.restoreProfilePhoto(photo.photoId, isPublic[0], (success, error) -> {
+                                            String result = success ? "Фотография восстановлена"
+                                                    : (error == null || error.isEmpty()
+                                                    ? "Не удалось восстановить фотографию" : error);
+                                            Toast.makeText(MainActivity.this, result,
+                                                    success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                                        }))
+                                .show();
+                    }
+
+                    @Override public void onDismiss(long dismissedUserId, int position) {
+                        profilePhotoLastViewed.put(dismissedUserId, Math.max(0, position));
+                        if (profilePhotoGalleryUserId == dismissedUserId) {
+                            profilePhotoGallery = null;
+                            profilePhotoGalleryUserId = 0;
+                        }
+                    }
+                });
+        profilePhotoGallery = gallery;
+        profilePhotoGalleryUserId = userId;
+        gallery.setPage(state.photos, state.totalCount, false, state.hasMore || state.photos.isEmpty());
+        for (Map.Entry<Integer, String> entry : profilePhotoDownloadedPaths.entrySet()) {
+            gallery.setDownloadedFile(entry.getKey(), entry.getValue());
+        }
+        gallery.show();
+        if (ownProfile) td.loadOwnProfilePhotos();
+        else td.loadUserProfilePhotos(userId);
     }
 
     private void showImageViewer(File file) {
@@ -3085,6 +3227,32 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
         cardParams.setMargins(dp(18), dp(18), dp(18), 0);
         page.addView(card, cardParams);
+        FrameLayout avatarFrame = new FrameLayout(this);
+        avatarFrame.setBackground(avatarBackground(user.name));
+        TextView avatarInitials = label(initials(user.name), 26, TEXT, true);
+        avatarInitials.setGravity(Gravity.CENTER);
+        avatarFrame.addView(avatarInitials, new FrameLayout.LayoutParams(-1, -1));
+        ImageView avatarImage = new ImageView(this);
+        avatarImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarImage.setClipToOutline(true);
+        avatarFrame.addView(avatarImage, new FrameLayout.LayoutParams(-1, -1));
+        String avatarPath = user.avatarPath;
+        if ((avatarPath == null || avatarPath.isEmpty()) && user.avatarFileId > 0) {
+            avatarPath = chatAvatarPaths.get(user.avatarFileId);
+        }
+        if (avatarPath != null && !avatarPath.isEmpty() && new File(avatarPath).isFile()) {
+            Bitmap avatarBitmap = BitmapFactory.decodeFile(avatarPath);
+            if (avatarBitmap != null) {
+                avatarImage.setImageBitmap(avatarBitmap);
+                avatarInitials.setVisibility(View.GONE);
+            } else avatarImage.setVisibility(View.GONE);
+        } else avatarImage.setVisibility(View.GONE);
+        LinearLayout.LayoutParams avatarParams = new LinearLayout.LayoutParams(dp(92), dp(92));
+        avatarParams.gravity = Gravity.CENTER_HORIZONTAL;
+        avatarParams.bottomMargin = dp(16);
+        card.addView(avatarFrame, 0, avatarParams);
+        avatarFrame.setContentDescription("Открыть историю фотографий профиля");
+        avatarFrame.setOnClickListener(v -> openProfilePhotoGallery(user.id));
         TextView name = label(user.name, 22, TEXT, true);
         card.addView(name);
         if (!user.username.isEmpty()) {
@@ -3703,7 +3871,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         profileAvatarImage.setClipToOutline(true);
         avatarFrame.addView(profileAvatarImage, new FrameLayout.LayoutParams(-1, -1));
         card.addView(avatarFrame, new LinearLayout.LayoutParams(dp(82), dp(82)));
-        avatarFrame.setOnClickListener(v -> profilePhotoPicker.launch("image/*"));
+        avatarFrame.setContentDescription("Открыть историю фотографий профиля");
+        avatarFrame.setOnClickListener(v -> openProfilePhotoGallery(td.getSelfUserId()));
         TextView name = label(profileName.isEmpty() ? "Telegram" : profileName, 20, TEXT, true);
         name.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2); np.topMargin = dp(18);
@@ -3750,6 +3919,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 .setNegativeButton("Отмена", null).setPositiveButton("Выйти", (d,w) -> { td.logout(); showLoading(); }).show());
         setContent(page);
         td.refreshProfile();
+        td.loadOwnProfilePhotos();
     }
 
     private void shareProfile() {
@@ -6970,14 +7140,22 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         }
     }
 
-    private static final class ZoomableImageView extends ImageView {
+    static final class ZoomableImageView extends ImageView {
         private final Matrix transform = new Matrix();
         private final ScaleGestureDetector scaleDetector;
         private final float touchSlop;
         private float userScale = 1f;
         private float lastX;
         private float lastY;
+        private float downX;
+        private float downY;
         private boolean gestureChanged;
+        private boolean hadMultiTouch;
+        private boolean doubleTapInProgress;
+        private ViewerGestureListener viewerGestureListener;
+        private GestureDetector doubleTapDetector;
+
+        interface ViewerGestureListener { void onSwipe(float dx, float dy); }
 
         ZoomableImageView(Context context) {
             super(context);
@@ -7000,6 +7178,30 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             });
         }
 
+        void setOnViewerGestureListener(ViewerGestureListener listener) {
+            viewerGestureListener = listener;
+            if (listener == null) {
+                doubleTapDetector = null;
+                return;
+            }
+            doubleTapDetector = new GestureDetector(getContext(),
+                    new GestureDetector.SimpleOnGestureListener() {
+                        @Override public boolean onDoubleTap(MotionEvent event) {
+                            doubleTapInProgress = true;
+                            gestureChanged = true;
+                            if (userScale > 1f) resetToFit();
+                            else {
+                                float nextScale = 2.5f;
+                                transform.postScale(nextScale / userScale, nextScale / userScale,
+                                        event.getX(), event.getY());
+                                userScale = nextScale;
+                                applyTransform();
+                            }
+                            return true;
+                        }
+                    });
+        }
+
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
             super.onSizeChanged(width, height, oldWidth, oldHeight);
             if (width > 0 && height > 0) resetToFit();
@@ -7007,26 +7209,35 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
         @Override public boolean onTouchEvent(MotionEvent event) {
             scaleDetector.onTouchEvent(event);
+            if (doubleTapDetector != null) doubleTapDetector.onTouchEvent(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     lastX = event.getX();
                     lastY = event.getY();
+                    downX = event.getX();
+                    downY = event.getY();
+                    hadMultiTouch = false;
                     gestureChanged = false;
                     return true;
                 case MotionEvent.ACTION_MOVE:
-                    if (!scaleDetector.isInProgress() && event.getPointerCount() == 1 && userScale > 1f) {
+                    if (!scaleDetector.isInProgress() && event.getPointerCount() == 1) {
                         float x = event.getX();
                         float y = event.getY();
-                        if (Math.abs(x - lastX) > touchSlop || Math.abs(y - lastY) > touchSlop) {
+                        if (Math.abs(x - downX) > touchSlop || Math.abs(y - downY) > touchSlop) {
                             gestureChanged = true;
                         }
-                        transform.postTranslate(x - lastX, y - lastY);
+                        if (userScale > 1f) transform.postTranslate(x - lastX, y - lastY);
                         lastX = x;
                         lastY = y;
-                        applyTransform();
+                        if (userScale > 1f) applyTransform();
                     }
                     return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    hadMultiTouch = true;
+                    gestureChanged = true;
+                    return true;
                 case MotionEvent.ACTION_POINTER_UP:
+                    hadMultiTouch = true;
                     if (event.getPointerCount() > 1) {
                         int remaining = event.getActionIndex() == 0 ? 1 : 0;
                         lastX = event.getX(remaining);
@@ -7035,7 +7246,15 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     return true;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (!gestureChanged) performClick();
+                    if (doubleTapInProgress) {
+                        doubleTapInProgress = false;
+                    } else if (viewerGestureListener != null && gestureChanged
+                            && !hadMultiTouch && userScale <= 1f) {
+                        viewerGestureListener.onSwipe(event.getX() - downX,
+                                event.getY() - downY);
+                    } else if (!gestureChanged && viewerGestureListener == null) {
+                        performClick();
+                    }
                     return true;
                 default:
                     return true;

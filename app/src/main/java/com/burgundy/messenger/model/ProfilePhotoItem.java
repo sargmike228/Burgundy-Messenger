@@ -27,6 +27,11 @@ public final class ProfilePhotoItem {
         this.available = !this.sizes.isEmpty();
     }
 
+    public ProfilePhotoItem withPosition(int newPosition) {
+        return new ProfilePhotoItem(ownerUserId, photoId, addedDate, newPosition,
+                minithumbnailBase64, sizes);
+    }
+
     public static final class Size {
         public final String type;
         public final int width;

@@ -1,0 +1,36 @@
+{
+  "@type": "profilePhoto",
+  "id": 7000000007,
+  "small": {
+    "@type": "file",
+    "id": 701,
+    "size": 1024,
+    "local": {
+      "@type": "localFile",
+      "path": "/cache/current-small.jpg",
+      "downloaded_prefix_size": 1024,
+      "is_downloading_active": false,
+      "is_downloading_completed": true
+    }
+  },
+  "big": {
+    "@type": "file",
+    "id": 702,
+    "size": 32768,
+    "local": {
+      "@type": "localFile",
+      "path": "",
+      "downloaded_prefix_size": 0,
+      "is_downloading_active": false,
+      "is_downloading_completed": false
+    }
+  },
+  "minithumbnail": {
+    "@type": "minithumbnail",
+    "width": 1,
+    "height": 1,
+    "data": "BAUG"
+  },
+  "has_animation": false,
+  "is_personal": true
+}
