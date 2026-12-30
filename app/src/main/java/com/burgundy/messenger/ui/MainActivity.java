@@ -1289,9 +1289,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     }
 
     @Override public void onProfilePhotoUpdated(String path) {
-        getSharedPreferences("profile", MODE_PRIVATE).edit().putString("photo_path", path).apply();
         displayProfilePhoto(path);
-        Toast.makeText(this, "Фото профиля обновлено", Toast.LENGTH_SHORT).show();
     }
 
     @Override public void onActiveSessions(List<SessionItem> sessions) {
@@ -3706,8 +3704,6 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         avatarFrame.addView(profileAvatarImage, new FrameLayout.LayoutParams(-1, -1));
         card.addView(avatarFrame, new LinearLayout.LayoutParams(dp(82), dp(82)));
         avatarFrame.setOnClickListener(v -> profilePhotoPicker.launch("image/*"));
-        String savedPhotoPath = getSharedPreferences("profile", MODE_PRIVATE).getString("photo_path", "");
-        if (!savedPhotoPath.isEmpty()) displayProfilePhoto(savedPhotoPath);
         TextView name = label(profileName.isEmpty() ? "Telegram" : profileName, 20, TEXT, true);
         name.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(-1, -2); np.topMargin = dp(18);
@@ -3753,6 +3749,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         logout.setOnClickListener(v -> new AlertDialog.Builder(this).setMessage("Выйти из аккаунта Telegram?")
                 .setNegativeButton("Отмена", null).setPositiveButton("Выйти", (d,w) -> { td.logout(); showLoading(); }).show());
         setContent(page);
+        td.refreshProfile();
     }
 
     private void shareProfile() {
@@ -4390,8 +4387,22 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             }
             new AlertDialog.Builder(this).setTitle("Кто может видеть фото?")
                     .setItems(new String[]{"Все пользователи", "Только контакты"}, (dialog, selected) ->
-                            td.setProfilePhoto(copy.getAbsolutePath(), selected == 0))
-                    .setNegativeButton("Отмена", null)
+                            td.setProfilePhoto(copy.getAbsolutePath(), selected == 0,
+                                    (success, errorMessage) -> {
+                                        String message = success ? "Фото профиля обновлено"
+                                                : (errorMessage == null || errorMessage.isEmpty()
+                                                ? "Не удалось обновить фото профиля" : errorMessage);
+                                        Toast.makeText(this, message,
+                                                success ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                                        if (copy.exists() && !copy.delete()) {
+                                            android.util.Log.w("Burgundy", "Could not remove temporary profile photo");
+                                        }
+                                    }))
+                    .setNegativeButton("Отмена", (dialog, which) -> {
+                        if (copy.exists() && !copy.delete()) {
+                            android.util.Log.w("Burgundy", "Could not remove cancelled profile photo");
+                        }
+                    })
                     .show();
         } catch (IOException | SecurityException error) {
             android.util.Log.e("Burgundy", "Could not prepare profile photo", error);
@@ -4401,12 +4412,22 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
     private void displayProfilePhoto(String path) {
         if (profileAvatarImage == null || profileAvatarInitials == null) return;
+        if (path == null || path.trim().isEmpty()) {
+            clearProfilePhotoDisplay();
+            return;
+        }
         File file = new File(path);
-        if (!file.isFile()) return;
+        if (!file.isFile()) {
+            clearProfilePhotoDisplay();
+            return;
+        }
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return;
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            clearProfilePhotoDisplay();
+            return;
+        }
         int target = Math.max(1, dp(164));
         int sample = 1;
         while (bounds.outWidth / (sample * 2) > target ||
@@ -4414,10 +4435,20 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         BitmapFactory.Options decode = new BitmapFactory.Options();
         decode.inSampleSize = sample;
         Bitmap bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), decode);
-        if (bitmap == null) return;
+        if (bitmap == null) {
+            clearProfilePhotoDisplay();
+            return;
+        }
         profileAvatarImage.setImageBitmap(bitmap);
         profileAvatarImage.setVisibility(View.VISIBLE);
         profileAvatarInitials.setVisibility(View.GONE);
+    }
+
+    private void clearProfilePhotoDisplay() {
+        if (profileAvatarImage == null || profileAvatarInitials == null) return;
+        profileAvatarImage.setImageDrawable(null);
+        profileAvatarImage.setVisibility(View.GONE);
+        profileAvatarInitials.setVisibility(View.VISIBLE);
     }
 
     private void toggleVoiceRecording() {

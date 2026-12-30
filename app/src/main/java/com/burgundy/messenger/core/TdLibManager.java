@@ -39,6 +39,8 @@ import com.burgundy.messenger.model.UserItem;
 import com.burgundy.messenger.model.CallHistoryItem;
 import com.burgundy.messenger.model.MessageSearchResult;
 import com.burgundy.messenger.model.PollVoterItem;
+import com.burgundy.messenger.model.ProfilePhotoItem;
+import com.burgundy.messenger.model.ProfilePhotoMapper;
 import com.burgundy.messenger.core.tdlib.TdLibRequestManager;
 import com.burgundy.messenger.core.tdlib.TdLibErrorMapper;
 import com.burgundy.messenger.core.tdlib.TdLibUpdateDispatcher;
@@ -103,6 +105,11 @@ public final class TdLibManager {
                                             boolean append, boolean hasMore) {}
         void onUserBio(long userId, String bio);
         default void onUserProfile(UserItem user) {}
+        default void onUserProfilePhotosPage(long userId, int offset,
+                                             List<ProfilePhotoItem> photos, int totalCount,
+                                             boolean appendedPage, boolean hasMore) {}
+        default void onUserProfilePhotosError(long userId, String message,
+                                              boolean appendedPage) {}
         void onChatMembers(List<ChatMemberItem> members);
         void onStickers(List<StickerItem> stickers);
         void onStories(long chatId, List<StoryItem> stories);
@@ -133,11 +140,13 @@ public final class TdLibManager {
     private final TdLibRequestManager requests;
     private final TdLibUpdateDispatcher updateDispatcher;
     private static final int CHAT_PAGE_SIZE = 100;
+    private static final int PROFILE_PHOTO_PAGE_SIZE = 30;
     private final Map<Integer, Boolean> pendingFileDownloads = new ConcurrentHashMap<>();
     private final Set<Integer> activeFileDownloads = ConcurrentHashMap.newKeySet();
     private final Map<Integer, Long> pendingContactAvatarDownloads = new ConcurrentHashMap<>();
     private final Map<Integer, Set<Long>> pendingChatAvatarDownloads = new ConcurrentHashMap<>();
     private final Set<Integer> activeChatAvatarDownloads = ConcurrentHashMap.newKeySet();
+    private final Set<Integer> activeSelfProfilePhotoDownloads = ConcurrentHashMap.newKeySet();
     private final Map<Long, UserItem> contactUserCache = new ConcurrentHashMap<>();
     private final Map<Long, Integer> botInfoVersions = new ConcurrentHashMap<>();
     private final Set<String> botCommandRequestsInProgress = ConcurrentHashMap.newKeySet();
@@ -165,6 +174,7 @@ public final class TdLibManager {
     private final java.util.Set<String> messageRefreshesInProgress = ConcurrentHashMap.newKeySet();
     private final java.util.Set<String> forumTopicRefreshesInProgress = ConcurrentHashMap.newKeySet();
     private final Map<Long, ForumTopicPageState> forumTopicPages = new ConcurrentHashMap<>();
+    private final Map<Long, ProfilePhotoPageState> profilePhotoPages = new ConcurrentHashMap<>();
     private final java.util.Set<String> initializedChatLists = ConcurrentHashMap.newKeySet();
     private final java.util.Set<String> exhaustedChatLists = ConcurrentHashMap.newKeySet();
     private final java.util.Set<String> chatListLoadsInProgress = ConcurrentHashMap.newKeySet();
@@ -186,14 +196,24 @@ public final class TdLibManager {
     private volatile boolean selectedForumTopicClosed;
     private volatile long observedForumTopicsChatId;
     private volatile long selfUserId;
+    private volatile int selfProfilePhotoFileId;
     private Thread receiver;
 
     private interface RequestCallback { void onResult(JSONObject object); }
 
     private static final class ForumTopicPageState {
+    private static final class ForumTopicPageState {
         final ForumTopicsCursor cursor = new ForumTopicsCursor();
         boolean loading;
         final LinkedHashMap<Long, ForumTopicItem> topics = new LinkedHashMap<>();
+    }
+
+    private static final class ProfilePhotoPageState {
+        long generation;
+        int nextOffset;
+        int totalCount;
+        boolean loading;
+        boolean hasMore = true;
     }
 
     public interface FolderMutationCallback { void onComplete(boolean success, String error); }
@@ -486,6 +506,7 @@ public final class TdLibManager {
             reportDownloadedFile(file);
             reportContactAvatarDownloaded(file);
             reportChatAvatarDownloaded(file);
+            reportSelfProfilePhotoDownloaded(file);
         }
     }
 
@@ -2568,12 +2589,74 @@ public final class TdLibManager {
 
     private void loadProfile() {
         request("getMe", new JSONObject(), response -> {
-            if ("user".equals(response.optString("@type"))) {
-                selfUserId = response.optLong("id");
-                String name = (response.optString("first_name") + " " + response.optString("last_name")).trim();
-                String username = response.optString("username");
-                main.post(() -> { Listener l = listener; if (l != null) l.onProfile(name, username); });
+            if (!"user".equals(response.optString("@type"))) return;
+            selfUserId = response.optLong("id");
+            String name = (response.optString("first_name") + " "
+                    + response.optString("last_name")).trim();
+            String username = response.optString("username");
+            reconcileSelfProfilePhoto(response);
+            main.post(() -> {
+                Listener l = listener;
+                if (l != null) l.onProfile(name, username);
+            });
+        });
+    }
+
+    /** Refreshes the server-owned self profile; local preferences are not profile authority. */
+    public void refreshProfile() { loadProfile(); }
+
+    private void reconcileSelfProfilePhoto(JSONObject user) {
+        JSONObject profilePhoto = user.optJSONObject("profile_photo");
+        JSONObject smallPhoto = profilePhoto == null ? null : profilePhoto.optJSONObject("small");
+        int fileId = smallPhoto == null ? 0 : smallPhoto.optInt("id");
+        int previousFileId = selfProfilePhotoFileId;
+        selfProfilePhotoFileId = fileId;
+        if (previousFileId != fileId) publishSelfProfilePhoto(fileId, "");
+        if (fileId <= 0) {
+            return;
+        }
+
+        JSONObject local = smallPhoto.optJSONObject("local");
+        if (local != null && local.optBoolean("is_downloading_completed")) {
+            String path = local.optString("path");
+            if (!path.isEmpty()) {
+                publishSelfProfilePhoto(fileId, path);
+                return;
             }
+        }
+        if (!activeSelfProfilePhotoDownloads.add(fileId)) return;
+        request("downloadFile", object("file_id", fileId, "priority", 32,
+                "offset", 0, "limit", 0, "synchronous", false), response -> {
+            if ("file".equals(response.optString("@type"))) {
+                reportSelfProfilePhotoDownloaded(response);
+            } else {
+                activeSelfProfilePhotoDownloads.remove(fileId);
+            }
+        });
+    }
+
+    private void reportSelfProfilePhotoDownloaded(JSONObject file) {
+        int fileId = file.optInt("id");
+        if (fileId <= 0 || fileId != selfProfilePhotoFileId) {
+            activeSelfProfilePhotoDownloads.remove(fileId);
+            return;
+        }
+        JSONObject local = file.optJSONObject("local");
+        if (local == null) return;
+        if (local.optBoolean("is_downloading_completed")) {
+            activeSelfProfilePhotoDownloads.remove(fileId);
+            String path = local.optString("path");
+            if (!path.isEmpty()) publishSelfProfilePhoto(fileId, path);
+        } else if (!local.optBoolean("is_downloading_active")) {
+            activeSelfProfilePhotoDownloads.remove(fileId);
+        }
+    }
+
+    private void publishSelfProfilePhoto(int fileId, String path) {
+        main.post(() -> {
+            if (fileId > 0 && fileId != selfProfilePhotoFileId) return;
+            Listener l = listener;
+            if (l != null) l.onProfilePhotoUpdated(path == null ? "" : path);
         });
     }
 
@@ -2664,16 +2747,137 @@ public final class TdLibManager {
     }
 
     public void setProfilePhoto(String path, boolean isPublic) {
-        JSONObject photo = object("@type", "inputChatPhotoStatic",
-                "photo", localFile(path), "added_sticker_file_ids", new JSONArray());
+        setProfilePhoto(path, isPublic, null);
+    }
+
+    public void setProfilePhoto(String path, boolean isPublic,
+                                ProfilePhotoMutationCallback callback) {
+        if (path == null || path.trim().isEmpty()) {
+            postProfilePhotoMutation(callback, false, "Выберите фотографию");
+            return;
+        }
+        JSONObject photo = object("@type", "inputChatPhotoStatic", "photo", localFile(path));
         request("setProfilePhoto", object("photo", photo, "is_public", isPublic), response -> {
-            if ("ok".equals(response.optString("@type"))) {
-                main.post(() -> {
-                    Listener l = listener;
-                    if (l != null) l.onProfilePhotoUpdated(path);
-                });
+            boolean success = "ok".equals(response.optString("@type"));
+            if (success) {
+                loadProfile();
+                long userId = selfUserId;
+                if (userId > 0) loadUserProfilePhotos(userId);
+                postProfilePhotoMutation(callback, true, "");
+            } else {
+                postProfilePhotoMutation(callback, false,
+                        response.optString("message", "Не удалось обновить фото профиля"));
             }
         });
+    }
+
+    /** Starts a fresh, server-authoritative profile-photo history request. */
+    public void loadUserProfilePhotos(long userId) {
+        if (userId <= 0) return;
+        ProfilePhotoPageState state = profilePhotoPages.computeIfAbsent(userId,
+                ignored -> new ProfilePhotoPageState());
+        long generation;
+        synchronized (state) {
+            generation = ++state.generation;
+            state.nextOffset = 0;
+            state.totalCount = 0;
+            state.loading = true;
+            state.hasMore = true;
+        }
+        requestUserProfilePhotosPage(userId, state, generation, 0, false);
+    }
+
+    /** Requests the next page only when the prior page is complete and TDLib reports more. */
+    public void loadMoreUserProfilePhotos(long userId) {
+        if (userId <= 0) return;
+        ProfilePhotoPageState state = profilePhotoPages.get(userId);
+        if (state == null) {
+            loadUserProfilePhotos(userId);
+            return;
+        }
+        int offset;
+        long generation;
+        synchronized (state) {
+            if (state.loading || !state.hasMore) return;
+            offset = state.nextOffset;
+            generation = state.generation;
+            state.loading = true;
+        }
+        requestUserProfilePhotosPage(userId, state, generation, offset, true);
+    }
+
+    public void deleteUserProfilePhoto(long profilePhotoId,
+                                       ProfilePhotoMutationCallback callback) {
+        if (selfUserId <= 0 || profilePhotoId <= 0) {
+            postProfilePhotoMutation(callback, false, "Недопустимый идентификатор фотографии");
+            return;
+        }
+        request("deleteProfilePhoto", object("profile_photo_id", profilePhotoId), response -> {
+            boolean success = "ok".equals(response.optString("@type"));
+            if (success) {
+                loadProfile();
+                loadUserProfilePhotos(selfUserId);
+            }
+            postProfilePhotoMutation(callback, success, success ? ""
+                    : response.optString("message", "Не удалось удалить фото профиля"));
+        });
+    }
+
+    private void requestUserProfilePhotosPage(long userId, ProfilePhotoPageState state,
+                                              long generation, int offset,
+                                              boolean appendedPage) {
+        request("getUserProfilePhotos", object("user_id", userId, "offset", offset,
+                "limit", PROFILE_PHOTO_PAGE_SIZE), response -> {
+            JSONArray sourcePhotos = response.optJSONArray("photos");
+            if (!"chatPhotos".equals(response.optString("@type")) || sourcePhotos == null) {
+                synchronized (state) {
+                    if (generation != state.generation) return;
+                    state.loading = false;
+                }
+                postUserProfilePhotosError(userId, state, generation,
+                        response.optString("message", "Не удалось загрузить историю фотографий"),
+                        appendedPage);
+                return;
+            }
+
+            List<ProfilePhotoItem> photos = ProfilePhotoMapper.fromResponse(userId, offset, response);
+            int totalCount = Math.max(0, response.optInt("total_count"));
+            int nextOffset = offset + sourcePhotos.length();
+            boolean hasMore = sourcePhotos.length() > 0 && nextOffset < totalCount;
+            synchronized (state) {
+                if (generation != state.generation) return;
+                state.loading = false;
+                state.nextOffset = nextOffset;
+                state.totalCount = totalCount;
+                state.hasMore = hasMore;
+            }
+            main.post(() -> {
+                synchronized (state) {
+                    if (generation != state.generation) return;
+                }
+                Listener l = listener;
+                if (l != null) l.onUserProfilePhotosPage(userId, offset, photos,
+                        totalCount, appendedPage, hasMore);
+            });
+        });
+    }
+
+    private void postUserProfilePhotosError(long userId, ProfilePhotoPageState state,
+                                            long generation, String message,
+                                            boolean appendedPage) {
+        main.post(() -> {
+            synchronized (state) {
+                if (generation != state.generation) return;
+            }
+            Listener l = listener;
+            if (l != null) l.onUserProfilePhotosError(userId, message, appendedPage);
+        });
+    }
+
+    private void postProfilePhotoMutation(ProfilePhotoMutationCallback callback,
+                                          boolean success, String message) {
+        if (callback == null) return;
+        main.post(() -> callback.onResult(success, message == null ? "" : message));
     }
 
     public void checkUsername(String username) {

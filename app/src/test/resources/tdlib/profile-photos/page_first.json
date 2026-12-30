@@ -1,0 +1,58 @@
+{
+  "@type": "chatPhotos",
+  "total_count": 3,
+  "photos": [
+    {
+      "@type": "chatPhoto",
+      "id": 9000000001,
+      "added_date": 1700000000,
+      "minithumbnail": {"@type": "minithumbnail", "width": 1, "height": 1, "data": "AQID"},
+      "sizes": [
+        {
+          "@type": "photoSize",
+          "type": "s",
+          "width": 160,
+          "height": 160,
+          "photo": {
+            "@type": "file",
+            "id": 101,
+            "size": 2048,
+            "local": {"@type": "localFile", "path": "/cache/profile-small.jpg", "downloaded_prefix_size": 2048, "is_downloading_active": false, "is_downloading_completed": true}
+          }
+        },
+        {
+          "@type": "photoSize",
+          "type": "x",
+          "width": 640,
+          "height": 640,
+          "photo": {
+            "@type": "file",
+            "id": 102,
+            "size": 32768,
+            "local": {"@type": "localFile", "path": "", "downloaded_prefix_size": 0, "is_downloading_active": false, "is_downloading_completed": false}
+          }
+        }
+      ]
+    },
+    {
+      "@type": "chatPhoto",
+      "id": 9000000002,
+      "added_date": 1690000000,
+      "minithumbnail": null,
+      "sizes": [
+        {
+          "@type": "photoSize",
+          "type": "s",
+          "width": 160,
+          "height": 160,
+          "photo": {
+            "@type": "file",
+            "id": 201,
+            "size": 4096,
+            "local": {"@type": "localFile", "path": "", "downloaded_prefix_size": 0, "is_downloading_active": true, "is_downloading_completed": false}
+          }
+        }
+      ]
+    }
+  ]
+}
