@@ -20,7 +20,7 @@ public class CallHistoryMapperTest {
         assertTrue(item.groupCall);
         assertTrue(item.video);
         assertTrue(item.missed);
-        assertEquals(2, item.otherParticipantCount);
+        assertEquals(2, item.participantCount);
         assertEquals("Пропущенный групповой вызов", item.directionText);
         assertEquals("Team", item.title);
     }

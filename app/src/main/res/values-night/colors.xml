@@ -1,0 +1,18 @@
+<resources>
+    <color name="burgundy_bg">#111012</color>
+    <color name="burgundy_surface">#1C191B</color>
+    <color name="burgundy_surface_2">#241F22</color>
+    <color name="burgundy_surface_elevated">#30282C</color>
+    <color name="burgundy_divider">#3A3236</color>
+    <color name="burgundy_text">#F9F5F6</color>
+    <color name="burgundy_muted">#A99EA3</color>
+    <color name="burgundy_primary">#87304D</color>
+    <color name="burgundy_primary_pressed">#6F263F</color>
+    <color name="burgundy_primary_light">#D98DA4</color>
+    <color name="burgundy_brand">#87304D</color>
+    <color name="burgundy_outgoing">#4A2633</color>
+    <color name="burgundy_incoming">#241F22</color>
+    <color name="burgundy_destructive">#FF6B63</color>
+    <color name="burgundy_success">#78D69B</color>
+    <color name="burgundy_warning">#FFC06B</color>
+</resources>

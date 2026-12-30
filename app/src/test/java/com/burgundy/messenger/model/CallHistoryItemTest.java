@@ -27,14 +27,14 @@ public class CallHistoryItemTest {
                 false, false, true, true, 3);
         assertTrue(item.groupCall);
         assertTrue(item.video);
-        assertEquals(3, item.otherParticipantCount);
+        assertEquals(3, item.participantCount);
         assertEquals("Групповой вызов начался", item.directionText);
     }
 
     @Test public void participantCountCannotBeNegative() {
         CallHistoryItem item = new CallHistoryItem(4, 20, 0, "Team", "today",
                 "Приглашение", "", "Ожидает ответа", false, false, false, true, -2);
-        assertEquals(0, item.otherParticipantCount);
+        assertEquals(0, item.participantCount);
     }
 
 }

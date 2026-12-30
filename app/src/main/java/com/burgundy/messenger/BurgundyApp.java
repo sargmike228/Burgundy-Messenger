@@ -13,6 +13,7 @@ import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
 import com.burgundy.messenger.ui.MainActivity;
+import com.burgundy.messenger.ui.theme.AppearancePreferences;
 
 public final class BurgundyApp extends Application {
     public static final String EXTRA_OPEN_CHAT_ID = "com.burgundy.messenger.OPEN_CHAT_ID";
@@ -20,6 +21,7 @@ public final class BurgundyApp extends Application {
 
     @Override public void onCreate() {
         super.onCreate();
+        AppearancePreferences.applySavedMode(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) {

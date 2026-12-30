@@ -101,6 +101,7 @@ import com.burgundy.messenger.model.UserItem;
 import com.burgundy.messenger.model.CallHistoryItem;
 import com.burgundy.messenger.model.MessageSearchResult;
 import com.burgundy.messenger.model.PollVoterItem;
+import com.burgundy.messenger.ui.theme.AppearancePreferences;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.card.MaterialCardView;
@@ -128,16 +129,21 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity implements TdLibManager.Listener,
         TdLibManager.InviteLinkListener {
-    private static final int BG = Color.rgb(17, 16, 18);
-    private static final int SURFACE = Color.rgb(28, 25, 27);
-    private static final int SURFACE_2 = Color.rgb(36, 31, 34);
-    private static final int ACCENT = Color.rgb(135, 48, 77);
-    private static final int ACCENT_LIGHT = Color.rgb(217, 141, 164);
-    private static final int OUTGOING = Color.rgb(74, 38, 51);
-    private static final int TEXT = Color.rgb(249, 245, 246);
-    private static final int MUTED = Color.rgb(169, 158, 163);
-    private static final int DIVIDER = Color.rgb(58, 50, 54);
-    private static final int BRAND_BURGUNDY = Color.rgb(135, 48, 77);
+    private static int BG = Color.rgb(17, 16, 18);
+    private static int SURFACE = Color.rgb(28, 25, 27);
+    private static int SURFACE_2 = Color.rgb(36, 31, 34);
+    private static int SURFACE_ELEVATED = Color.rgb(48, 40, 44);
+    private static int ACCENT = Color.rgb(135, 48, 77);
+    private static int ACCENT_LIGHT = Color.rgb(217, 141, 164);
+    private static int OUTGOING = Color.rgb(74, 38, 51);
+    private static int INCOMING = Color.rgb(36, 31, 34);
+    private static int TEXT = Color.rgb(249, 245, 246);
+    private static int MUTED = Color.rgb(169, 158, 163);
+    private static int DIVIDER = Color.rgb(58, 50, 54);
+    private static int DESTRUCTIVE = Color.rgb(255, 107, 99);
+    private static int SUCCESS = Color.rgb(120, 214, 155);
+    private static int WARNING = Color.rgb(255, 192, 107);
+    private static int BRAND_BURGUNDY = Color.rgb(135, 48, 77);
 
     private TdLibManager td;
     private ConversationViewModel conversationViewModel;
@@ -302,8 +308,27 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private int restoredMessageOffset;
     private boolean restoreScrollPending;
 
+    private void resolvePalette() {
+        BG = ContextCompat.getColor(this, R.color.burgundy_bg);
+        SURFACE = ContextCompat.getColor(this, R.color.burgundy_surface);
+        SURFACE_2 = ContextCompat.getColor(this, R.color.burgundy_surface_2);
+        SURFACE_ELEVATED = ContextCompat.getColor(this, R.color.burgundy_surface_elevated);
+        ACCENT = ContextCompat.getColor(this, R.color.burgundy_primary);
+        ACCENT_LIGHT = ContextCompat.getColor(this, R.color.burgundy_primary_light);
+        OUTGOING = ContextCompat.getColor(this, R.color.burgundy_outgoing);
+        INCOMING = ContextCompat.getColor(this, R.color.burgundy_incoming);
+        TEXT = ContextCompat.getColor(this, R.color.burgundy_text);
+        MUTED = ContextCompat.getColor(this, R.color.burgundy_muted);
+        DIVIDER = ContextCompat.getColor(this, R.color.burgundy_divider);
+        DESTRUCTIVE = ContextCompat.getColor(this, R.color.burgundy_destructive);
+        SUCCESS = ContextCompat.getColor(this, R.color.burgundy_success);
+        WARNING = ContextCompat.getColor(this, R.color.burgundy_warning);
+        BRAND_BURGUNDY = ContextCompat.getColor(this, R.color.burgundy_brand);
+    }
+
     @Override protected void onCreate(@Nullable Bundle state) {
         super.onCreate(state);
+        resolvePalette();
         if (state != null) {
             restoredChatId = state.getLong("burgundy.chat_id", 0);
             restoredForumTopicId = state.getInt("burgundy.forum_topic_id", 0);
@@ -369,7 +394,12 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         });
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
-        getWindow().getDecorView().setSystemUiVisibility(0);
+        boolean darkTheme = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        int systemBarFlags = darkTheme ? 0
+                : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(systemBarFlags);
         conversationViewModel = new ViewModelProvider(this).get(ConversationViewModel.class);
         conversationViewModel.state().observe(this, stateSnapshot -> {
             if (stateSnapshot == null || currentChat == null || currentChat.id != stateSnapshot.chatId
@@ -1024,11 +1054,12 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         view.setMinimumHeight(dp(40));
         view.setCornerRadius(dp(10));
         int background = SURFACE_2;
-        if (button.style.contains("Primary")) background = 0xFF315C98;
-        else if (button.style.contains("Success")) background = 0xFF245B3A;
-        else if (button.style.contains("Danger")) background = 0xFF71302F;
+        int textColor = TEXT;
+        if (button.style.contains("Primary")) { background = ACCENT; textColor = contrastingTextColor(background); }
+        else if (button.style.contains("Success")) { background = SUCCESS; textColor = contrastingTextColor(background); }
+        else if (button.style.contains("Danger")) { background = DESTRUCTIVE; textColor = contrastingTextColor(background); }
         view.setBackgroundTintList(android.content.res.ColorStateList.valueOf(background));
-        view.setTextColor(TEXT);
+        view.setTextColor(textColor);
         view.setContentDescription(button.text);
         view.setTag(null);
         return view;
@@ -3538,26 +3569,30 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         account.setOnClickListener(v -> showProfile());
         content.addView(account, new LinearLayout.LayoutParams(-1, dp(82)));
 
+        addSettingsSection(content, "ВНЕШНИЙ ВИД");
+        addSettingsRow(content, R.drawable.ic_settings_info, BRAND_BURGUNDY,
+                "Оформление", "Системная, светлая или тёмная тема", this::showAppearanceDialog);
+
         addSettingsSection(content, "АККАУНТ");
-        addSettingsRow(content, R.drawable.ic_settings_profile, 0xFF3977DF,
+        addSettingsRow(content, R.drawable.ic_settings_profile, BRAND_BURGUNDY,
                 "Мой профиль", "Имя, фотография и username", this::showProfile);
-        addSettingsRow(content, R.drawable.ic_settings_devices, 0xFF8A5CC2,
+        addSettingsRow(content, R.drawable.ic_settings_devices, BRAND_BURGUNDY,
                 "Активные сеансы", "Устройства и входы в аккаунт", this::showActiveSessions);
 
         addSettingsSection(content, "УВЕДОМЛЕНИЯ");
-        addSettingsRow(content, R.drawable.ic_settings_notifications, 0xFFE0A03A,
+        addSettingsRow(content, R.drawable.ic_settings_notifications, BRAND_BURGUNDY,
                 "Push-уведомления", "Регистрация устройства и состояние FCM", this::showPushSetup);
 
         addSettingsSection(content, "КОНФИДЕНЦИАЛЬНОСТЬ");
-        addSettingsRow(content, R.drawable.ic_settings_privacy, 0xFF4D9A83,
+        addSettingsRow(content, R.drawable.ic_settings_privacy, BRAND_BURGUNDY,
                 "Приватность", "Статус, звонки, приглашения и блокировки", this::showPrivacySettings);
 
         addSettingsSection(content, "ДАННЫЕ И ПАМЯТЬ");
-        addSettingsRow(content, R.drawable.ic_settings_storage, 0xFF5689C9,
+        addSettingsRow(content, R.drawable.ic_settings_storage, BRAND_BURGUNDY,
                 "Память и кэш", "Размер временных файлов и очистка", this::showMemoryAndCache);
 
         addSettingsSection(content, "БЕЗОПАСНОСТЬ");
-        addSettingsRow(content, R.drawable.ic_settings_delete, 0xFFC65353,
+        addSettingsRow(content, R.drawable.ic_settings_delete, DESTRUCTIVE,
                 "Удалить аккаунт", "Необратимое действие", this::showDeleteAccount);
 
         addSettingsSection(content, "О ПРИЛОЖЕНИИ");
@@ -3573,12 +3608,24 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                                 .setMessage("Независимый клиент на базе официальной TDLib. Это не официальное приложение Telegram.")
                                 .setPositiveButton("Закрыть", null).show());
 
-        TextView themeNote = label("Тёмная тема активна. Другие схемы оформления пока не подключены.",
-                11, MUTED, false);
-        themeNote.setPadding(dp(4), dp(14), dp(4), 0);
-        content.addView(themeNote);
         addBottomNavigation(page, 3);
         setContent(page);
+    }
+
+    private void showAppearanceDialog() {
+        AppearancePreferences.Mode[] modes = AppearancePreferences.Mode.values();
+        String[] labels = new String[modes.length];
+        for (int i = 0; i < modes.length; i++) labels[i] = modes[i].label;
+        int selected = AppearancePreferences.getMode(this).ordinal();
+        new AlertDialog.Builder(this)
+                .setTitle("Оформление")
+                .setSingleChoiceItems(labels, selected, (dialog, which) -> {
+                    if (which < 0 || which >= modes.length) return;
+                    dialog.dismiss();
+                    AppearancePreferences.setMode(this, modes[which]);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void addSettingsSection(LinearLayout parent, String title) {
@@ -3598,7 +3645,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconResource);
-        icon.setColorFilter(Color.WHITE);
+        icon.setColorFilter(contrastingTextColor(iconBackground));
         icon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         icon.setPadding(dp(9), dp(9), dp(9), dp(9));
         icon.setBackground(round(iconBackground, 12));
@@ -3635,7 +3682,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         currentScreen = "profile";
         LinearLayout page = basePage();
         page.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF241018, BG, BG}));
+                new int[]{withAlpha(ACCENT, 24), BG, BG}));
         addHeader(page, "Профиль", this::showHome);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -4698,7 +4745,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         panel.setBackground(panelBackground);
 
         View handle = new View(this);
-        handle.setBackground(round(0xFF55555A, 8));
+        handle.setBackground(round(MUTED, 8));
         LinearLayout.LayoutParams handleParams = new LinearLayout.LayoutParams(dp(38), dp(4));
         handleParams.gravity = Gravity.CENTER_HORIZONTAL;
         handleParams.bottomMargin = dp(14);
@@ -4872,8 +4919,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         button.setInsetBottom(0);
         button.setCornerRadius(dp(13));
         button.setBackgroundTintList(android.content.res.ColorStateList.valueOf(
-                option.destructive ? 0xFF3A2425 : SURFACE_2));
-        button.setTextColor(option.destructive ? 0xFFFF6B64 : TEXT);
+                option.destructive ? withAlpha(DESTRUCTIVE, 40) : SURFACE_2));
+        button.setTextColor(option.destructive ? DESTRUCTIVE : TEXT);
         button.setOnClickListener(v -> {
             dialog.dismiss();
             option.action.run();
@@ -5029,9 +5076,9 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         bottom.setGravity(Gravity.CENTER);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable glassNav = new GradientDrawable();
-        glassNav.setColor(0xE61C1C1E);
+        glassNav.setColor(withAlpha(SURFACE_ELEVATED, 230));
         glassNav.setCornerRadius(dp(28));
-        glassNav.setStroke(dp(1), 0x553F3F43);
+        glassNav.setStroke(dp(1), withAlpha(DIVIDER, 85));
         bottom.setBackground(glassNav);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) bottom.setElevation(dp(8));
         bottom.setPadding(dp(8), dp(5), dp(8), dp(5));
@@ -5053,7 +5100,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER);
         item.setPadding(dp(4), dp(3), dp(4), dp(3));
-        if (selected) item.setBackground(round(0xFF28282B, 18));
+        if (selected) item.setBackground(round(SURFACE_2, 18));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconResource);
         icon.setColorFilter(selected ? ACCENT : MUTED);
@@ -5106,6 +5153,12 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     }
     private GradientDrawable round(int color, int radius) {
         GradientDrawable d = new GradientDrawable(); d.setColor(color); d.setCornerRadius(dp(radius)); return d;
+    }
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | ((Math.max(0, Math.min(255, alpha)) & 0xFF) << 24);
+    }
+    private static int contrastingTextColor(int backgroundColor) {
+        return Color.luminance(backgroundColor) > 0.179f ? Color.BLACK : Color.WHITE;
     }
     private GradientDrawable avatarBackground(String value) {
         int hue = Math.floorMod(value == null ? 0 : value.hashCode(), 360);
@@ -5292,10 +5345,10 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             holder.avatar.setBackground(avatarBackground(item.title));
             holder.title.setText(item.title);
             holder.subtitle.setText((item.video ? "Видеозвонок" : "Аудиозвонок") + " · " + item.directionText);
-            holder.subtitle.setTextColor(item.missed ? 0xFFFF453A : MUTED);
+            holder.subtitle.setTextColor(item.missed ? DESTRUCTIVE : MUTED);
             holder.date.setText(item.dateText);
             holder.duration.setText(item.durationText.isEmpty() ? item.reasonText : item.durationText);
-            holder.duration.setTextColor(item.missed ? 0xFFFF453A : MUTED);
+            holder.duration.setTextColor(item.missed ? DESTRUCTIVE : MUTED);
             holder.itemView.setOnClickListener(v -> showCallDetails(item));
             holder.itemView.setOnLongClickListener(v -> { showCallDetails(item); return true; });
         }
@@ -5395,7 +5448,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             holder.boundUserId = user.id;
             holder.title.setText(user.name);
             holder.subtitle.setText(user.statusText + (user.username.isEmpty() ? "" : "  ·  @" + user.username));
-            holder.subtitle.setTextColor(user.online ? 0xFF54C878 : MUTED);
+            holder.subtitle.setTextColor(user.online ? SUCCESS : MUTED);
             holder.photo.setImageDrawable(null);
             holder.photo.setBackground(avatarBackground(user.name));
             holder.photoPath = user.avatarPath;
@@ -5594,7 +5647,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             }
             boolean showUnread = item.unread > 0 || item.markedAsUnread;
             h.unread.setText(item.unread > 0 ? String.valueOf(item.unread) : (item.markedAsUnread ? "•" : ""));
-            h.unread.setBackground(round(item.markedAsUnread && item.unread == 0 ? 0xFF3A3A3D : ACCENT, 20));
+            h.unread.setBackground(round(item.markedAsUnread && item.unread == 0
+                    ? SURFACE_ELEVATED : ACCENT, 20));
             h.unread.setVisibility(showUnread ? View.VISIBLE : View.GONE);
             h.itemView.setOnClickListener(v -> click.open(item));
             h.itemView.setOnLongClickListener(v -> { showChatActions(item); return true; });
@@ -5694,7 +5748,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             TextView dateDivider = label("", 11, MUTED, true);
             dateDivider.setGravity(Gravity.CENTER);
             dateDivider.setPadding(dp(12), dp(5), dp(12), dp(5));
-            dateDivider.setBackground(round(0xFF252529, 24));
+            dateDivider.setBackground(round(SURFACE_ELEVATED, 24));
             dateDivider.setVisibility(View.GONE);
             LinearLayout.LayoutParams dateParams = new LinearLayout.LayoutParams(-2, -2);
             dateParams.gravity = Gravity.CENTER_HORIZONTAL;
@@ -5712,7 +5766,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             LinearLayout pollContainer = new LinearLayout(MainActivity.this);
             pollContainer.setOrientation(LinearLayout.VERTICAL);
             pollContainer.setPadding(dp(9), dp(8), dp(9), dp(8));
-            pollContainer.setBackground(round(0xFF2C2C31, 12));
+            pollContainer.setBackground(round(SURFACE_2, 12));
             pollContainer.setVisibility(View.GONE);
             LinearLayout.LayoutParams pollParams = new LinearLayout.LayoutParams(-1, -2);
             pollParams.topMargin = dp(5);
@@ -5721,7 +5775,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             LinearLayout checklistContainer = new LinearLayout(MainActivity.this);
             checklistContainer.setOrientation(LinearLayout.VERTICAL);
             checklistContainer.setPadding(dp(10), dp(8), dp(10), dp(8));
-            checklistContainer.setBackground(round(0xFF2C2C31, 12));
+            checklistContainer.setBackground(round(SURFACE_2, 12));
             checklistContainer.setVisibility(View.GONE);
             LinearLayout.LayoutParams checklistParams = new LinearLayout.LayoutParams(-1, -2);
             checklistParams.topMargin = dp(5);
@@ -5730,7 +5784,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             MaterialCardView mediaPanel = new MaterialCardView(MainActivity.this);
             mediaPanel.setCardElevation(0);
             mediaPanel.setRadius(dp(12));
-            mediaPanel.setCardBackgroundColor(0xFF303035);
+            mediaPanel.setCardBackgroundColor(SURFACE_ELEVATED);
             LinearLayout mediaRow = new LinearLayout(MainActivity.this);
             mediaRow.setGravity(Gravity.CENTER_VERTICAL);
             mediaRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -5755,7 +5809,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             TextView mediaAction = label("Открыть", 11, ACCENT_LIGHT, true);
             mediaAction.setGravity(Gravity.CENTER);
             mediaAction.setPadding(dp(8), dp(7), dp(8), dp(7));
-            mediaAction.setBackground(round(0x332F8BFF, 10));
+            mediaAction.setBackground(round(withAlpha(ACCENT, 52), 10));
             mediaRow.addView(mediaAction, new LinearLayout.LayoutParams(-2, -2));
             mediaPanel.addView(mediaRow);
             mediaPanel.setVisibility(View.GONE);
@@ -5817,11 +5871,11 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                     }
                     h.body.setText(notice);
                     h.body.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
-                    h.body.setTextColor(descriptor.hasRelatedMessageAction() ? 0xFFD5E5FF : 0xFFD0D0D6);
+                    h.body.setTextColor(descriptor.hasRelatedMessageAction() ? ACCENT_LIGHT : MUTED);
                     h.body.setGravity(Gravity.CENTER);
                     h.body.setPadding(dp(11), dp(7), dp(11), dp(7));
-                    h.body.setBackground(round(descriptor.hasRelatedMessageAction()
-                            ? 0x6633445C : 0x552D2D33, 13));
+                    h.body.setBackground(round(withAlpha(descriptor.hasRelatedMessageAction()
+                            ? ACCENT : DIVIDER, descriptor.hasRelatedMessageAction() ? 102 : 85), 13));
                     h.body.setMaxWidth(Math.min(dp(300),
                             Math.max(dp(160), getResources().getDisplayMetrics().widthPixels - dp(52))));
                     h.body.setMaxLines(5);
@@ -5888,7 +5942,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                         : R.drawable.ic_media_attachment;
                 h.mediaIcon.setImageResource(icon);
                 h.mediaIcon.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-                h.mediaIcon.setBackground(round(0xFF252529, 9));
+                h.mediaIcon.setBackground(round(SURFACE_2, 9));
                 h.mediaIcon.setClipToOutline(true);
                 if (!protectedMedia && contentPresentation.showThumbnail
                         && descriptor.miniThumbnailBase64.length() <= 65536) {
@@ -6022,7 +6076,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 LinearLayout option = new LinearLayout(MainActivity.this);
                 option.setOrientation(LinearLayout.VERTICAL);
                 option.setPadding(dp(9), dp(7), dp(9), dp(7));
-                option.setBackground(round(selected ? 0x333F8EF7 : 0xFF242429, 9));
+                option.setBackground(round(selected ? withAlpha(ACCENT, 52) : SURFACE_ELEVATED, 9));
                 LinearLayout.LayoutParams optionParams = new LinearLayout.LayoutParams(-1, -2);
                 optionParams.bottomMargin = dp(5);
                 container.addView(option, optionParams);
@@ -6032,7 +6086,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 line.setOrientation(LinearLayout.HORIZONTAL);
                 TextView marker = label(optionModel.correct ? "✓" : optionModel.beingChosen ? "…"
                                 : selected ? "●" : "○", 13,
-                        optionModel.correct ? 0xFF30D158 : selected || optionModel.beingChosen ? ACCENT_LIGHT : MUTED, true);
+                        optionModel.correct ? SUCCESS : selected || optionModel.beingChosen ? ACCENT_LIGHT : MUTED, true);
                 marker.setGravity(Gravity.CENTER);
                 line.addView(marker, new LinearLayout.LayoutParams(dp(22), -2));
                 TextView optionText = label(optionModel.text, 13, TEXT, selected);
@@ -6040,7 +6094,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 line.addView(optionText, new LinearLayout.LayoutParams(0, -2, 1f));
                 if (presentation.showResults) {
                     TextView result = label(optionModel.percentage + "%", 11,
-                            optionModel.correct ? 0xFF30D158 : MUTED, true);
+                            optionModel.correct ? SUCCESS : MUTED, true);
                     result.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
                     line.addView(result, new LinearLayout.LayoutParams(dp(42), -2));
                 }
@@ -6127,7 +6181,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             boolean stopping = pollStopsInFlight.contains(key);
             if (canStop || stopping) {
                 TextView close = label(stopping ? "Завершаем опрос…" : "Завершить опрос",
-                        11, 0xFFFF7770, true);
+                        11, DESTRUCTIVE, true);
                 close.setGravity(Gravity.CENTER);
                 close.setPadding(0, dp(8), 0, dp(2));
                 close.setEnabled(canStop && !stopping);
@@ -6586,7 +6640,8 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                 case "textEntityTypePre":
                 case "textEntityTypePreCode":
                     styled.setSpan(new TypefaceSpan("monospace"), start, end, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    styled.setSpan(new BackgroundColorSpan(0x553A2330), start, end, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    styled.setSpan(new BackgroundColorSpan(withAlpha(ACCENT, 55)), start, end,
+                            SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
                     break;
                 case "textEntityTypeUrl": {
                     String target = source.substring(start, end);
@@ -6687,11 +6742,11 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
                         @Override public void updateDrawState(android.text.TextPaint paint) {
                             paint.setUnderlineText(false);
                             if (revealed) {
-                                paint.setColor(item.outgoing ? 0xFFEAF2FF : TEXT);
-                                paint.bgColor = item.outgoing ? 0x223F8EF7 : 0x334F8EF7;
+                                paint.setColor(TEXT);
+                                paint.bgColor = withAlpha(ACCENT, item.outgoing ? 34 : 52);
                             } else {
-                                paint.setColor(0xFF626269);
-                                paint.bgColor = 0xFF626269;
+                                paint.setColor(MUTED);
+                                paint.bgColor = MUTED;
                             }
                         }
                     }, start, end, SpannableString.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -6825,17 +6880,17 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
     private static final class PollProgressView extends View {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private int progress;
-        private int fillColor = 0xFF536A8A;
+        private int fillColor = ACCENT_LIGHT;
         PollProgressView(Context context) { super(context); }
         void setProgress(int value, boolean selected, boolean correct) {
             progress = Math.max(0, Math.min(100, value));
-            fillColor = correct ? 0xFF30D158 : selected ? ACCENT : 0xFF536A8A;
+            fillColor = correct ? SUCCESS : selected ? ACCENT : ACCENT_LIGHT;
             invalidate();
         }
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
             float radius = getHeight() / 2f;
-            paint.setColor(0xFF414149);
+            paint.setColor(DIVIDER);
             canvas.drawRoundRect(0, 0, getWidth(), getHeight(), radius, radius, paint);
             if (progress > 0) {
                 paint.setColor(fillColor);
@@ -6853,7 +6908,7 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
         WaveformView(Context context) {
             super(context);
             density = getResources().getDisplayMetrics().density;
-            paint.setColor(0xFF78A9F5);
+            paint.setColor(ContextCompat.getColor(context, R.color.burgundy_primary_light));
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 

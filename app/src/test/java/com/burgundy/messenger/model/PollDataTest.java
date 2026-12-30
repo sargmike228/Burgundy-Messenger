@@ -52,7 +52,7 @@ public class PollDataTest {
         assertEquals(Integer.valueOf(1), poll.correctOptionIds.get(0));
     }
 
-    @Test public void absentPollReturnsEmptyValue() {
+    @Test public void absentPollReturnsEmptyValue() throws Exception {
         PollData poll = PollData.fromContent(new JSONObject().put("@type", "messageText"));
         assertFalse(poll.present);
         assertTrue(poll.options.isEmpty());

@@ -73,7 +73,7 @@ public class ChatFolderItemTest {
         assertTrue(folder.optBoolean("exclude_archived"));
 
         try {
-            ChatFolderItem.toTdlibFolder("Folder name too long", null, null);
+            ChatFolderItem.toTdlibFolder("Folder name too long", null, (List<Long>) null);
             fail("Expected a validation exception");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().contains("12"));
