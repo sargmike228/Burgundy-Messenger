@@ -375,6 +375,35 @@ public final class MessageContentDescriptor {
             || "rich_message".equals(kind); }
     public boolean hasLocation() { return ("location".equals(kind) || "venue".equals(kind))
             && coordinatesAvailable; }
+
+    /** True when this service event provides or can resolve a related message. */
+    public boolean hasRelatedMessageAction() {
+        return referencedMessageId > 0 || requiresRepliedMessageLookup();
+    }
+
+    /** Whether TDLib must be asked for the message related to this service event. */
+    public boolean requiresRepliedMessageLookup() {
+        if (referencedMessageId > 0) return false;
+        switch (tdlibType) {
+            case "messageGameScore":
+            case "messagePaymentSuccessful":
+            case "messageChatSetBackground":
+            case "messageGiveawayCompleted":
+            case "messageChecklistTasksDone":
+            case "messageChecklistTasksAdded":
+            case "messageSuggestedPostApprovalFailed":
+            case "messageSuggestedPostApproved":
+            case "messageSuggestedPostDeclined":
+            case "messageSuggestedPostPaid":
+            case "messageSuggestedPostRefunded":
+            case "messageUpgradedGiftPurchaseOfferRejected":
+            case "messageChatHasProtectedContentToggled":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public String signature() {
         return kind + '|' + tdlibType + '|' + title + '|' + subtitle + '|' + fileName + '|'
                 + mimeType + '|' + fileId + '|' + fileSize + '|' + durationSeconds + '|'
