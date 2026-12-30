@@ -78,6 +78,7 @@ import com.burgundy.messenger.data.repository.TdLibChatListRepository;
 import com.burgundy.messenger.ui.chats.ChatListViewModel;
 import com.burgundy.messenger.ui.conversation.ConversationViewModel;
 import com.burgundy.messenger.ui.conversation.FailedMessageTextRecoveryPolicy;
+import com.burgundy.messenger.ui.conversation.MessageDateHeaderPolicy;
 import com.burgundy.messenger.model.ChatItem;
 import com.burgundy.messenger.model.ChatDraft;
 import com.burgundy.messenger.model.ChatDraftResolver;
@@ -128,6 +129,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -6138,9 +6140,13 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
 
         @Override public void onBindViewHolder(MessageHolder h, int position) {
             MessageItem item = items.get(position);
-            boolean showDateDivider = position == 0 || !sameCalendarDay(items.get(position - 1).date, item.date);
+            TimeZone timeZone = TimeZone.getDefault();
+            Locale locale = Locale.getDefault();
+            boolean showDateDivider = position == 0 || !MessageDateHeaderPolicy.sameCalendarDay(
+                    items.get(position - 1).date, item.date, timeZone, locale);
             h.dateDivider.setVisibility(showDateDivider ? View.VISIBLE : View.GONE);
-            if (showDateDivider) h.dateDivider.setText(messageDateHeader(item.date));
+            if (showDateDivider) h.dateDivider.setText(MessageDateHeaderPolicy.format(item.date,
+                    System.currentTimeMillis() / 1000L, timeZone, locale));
             MessageContentDescriptor descriptor = item.contentDescriptor == null
                     ? MessageContentDescriptor.empty() : item.contentDescriptor;
             String downloadState = descriptor.fileId > 0 ? mediaDownloadProgress.get(descriptor.fileId) : null;
@@ -6848,30 +6854,6 @@ public final class MainActivity extends AppCompatActivity implements TdLibManage
             default: break;
         }
         td.downloadFile(descriptor.fileId);
-    }
-
-    private boolean sameCalendarDay(long firstEpochSeconds, long secondEpochSeconds) {
-        Calendar first = Calendar.getInstance();
-        Calendar second = Calendar.getInstance();
-        first.setTimeInMillis(firstEpochSeconds * 1000L);
-        second.setTimeInMillis(secondEpochSeconds * 1000L);
-        return first.get(Calendar.ERA) == second.get(Calendar.ERA)
-                && first.get(Calendar.YEAR) == second.get(Calendar.YEAR)
-                && first.get(Calendar.DAY_OF_YEAR) == second.get(Calendar.DAY_OF_YEAR);
-    }
-
-    private String messageDateHeader(long epochSeconds) {
-        Calendar messageDate = Calendar.getInstance();
-        messageDate.setTimeInMillis(epochSeconds * 1000L);
-        Calendar today = Calendar.getInstance();
-        if (sameCalendarDay(epochSeconds, today.getTimeInMillis() / 1000L)) return "Сегодня";
-        Calendar yesterday = (Calendar) today.clone();
-        yesterday.add(Calendar.DAY_OF_YEAR, -1);
-        if (sameCalendarDay(epochSeconds, yesterday.getTimeInMillis() / 1000L)) return "Вчера";
-        java.text.SimpleDateFormat formatter = new java.text.SimpleDateFormat(
-                messageDate.get(Calendar.YEAR) == today.get(Calendar.YEAR) ? "d MMMM" : "d MMMM yyyy",
-                Locale.getDefault());
-        return formatter.format(messageDate.getTime());
     }
 
     private int measuredMessageContentWidth(MessageHolder holder, MessageItem item, String deliveryMark) {
