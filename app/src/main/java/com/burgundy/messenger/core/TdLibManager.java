@@ -202,7 +202,6 @@ public final class TdLibManager {
     private interface RequestCallback { void onResult(JSONObject object); }
 
     private static final class ForumTopicPageState {
-    private static final class ForumTopicPageState {
         final ForumTopicsCursor cursor = new ForumTopicsCursor();
         boolean loading;
         final LinkedHashMap<Long, ForumTopicItem> topics = new LinkedHashMap<>();

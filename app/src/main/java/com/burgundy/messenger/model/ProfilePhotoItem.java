@@ -13,6 +13,7 @@ public final class ProfilePhotoItem {
     public final int position;
     public final String minithumbnailBase64;
     public final List<Size> sizes;
+    public final boolean available;
 
     public ProfilePhotoItem(long ownerUserId, long photoId, long addedDate, int position,
                             String minithumbnailBase64, List<Size> sizes) {
@@ -22,7 +23,7 @@ public final class ProfilePhotoItem {
         this.position = Math.max(0, position);
         this.minithumbnailBase64 = safe(minithumbnailBase64);
         this.sizes = Collections.unmodifiableList(new ArrayList<>(
-            sizes == null ? Collections.emptyList() : sizes));
+                sizes == null ? Collections.emptyList() : sizes));
         this.available = !this.sizes.isEmpty();
     }
 
@@ -55,4 +56,3 @@ public final class ProfilePhotoItem {
 
     private static String safe(String value) { return value == null ? "" : value; }
 }
-    public final boolean available;
