@@ -348,11 +348,21 @@ jobs:
             echo "Checking ELF architecture..."
             "$READELF" -h "$JNI_DEST" > "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
 
-            if ! grep -Fq "Machine: $EXPECTED_MACHINE" "$RUNNER_TEMP/tdlib-elf-$ABI.txt"; then
+            ACTUAL_MACHINE="$(awk -F: '/^[[:space:]]*Machine:/ {
+              value = $2
+              sub(/^[[:space:]]+/, "", value)
+              sub(/[[:space:]]+$/, "", value)
+              print value
+              exit
+            }' "$RUNNER_TEMP/tdlib-elf-$ABI.txt")"
+
+            if [[ "$ACTUAL_MACHINE" != "$EXPECTED_MACHINE" ]]; then
               cat "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
-              echo "::error::Unexpected ELF architecture for $ABI"
+              echo "::error::Unexpected ELF architecture for $ABI: expected '$EXPECTED_MACHINE', got '$ACTUAL_MACHINE'"
               exit 1
             fi
+
+            echo "ELF architecture verified: $ACTUAL_MACHINE"
 
             echo "Checking JNI_OnLoad export..."
             "$NM" -D --defined-only "$JNI_DEST" > "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"
