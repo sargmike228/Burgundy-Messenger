@@ -45,7 +45,7 @@ jobs:
           echo "Clean build environment ready"
 
       # ========================================
-      # INSTALL DEPENDENCIES
+      # INSTALL BUILD DEPENDENCIES
       # ========================================
 
       - name: Install Build Dependencies
@@ -71,7 +71,7 @@ jobs:
             openjdk-17-jdk
 
       # ========================================
-      # INSTALL ANDROID NDK
+      # INSTALL ANDROID SDK / NDK
       # ========================================
 
       - name: Install Android NDK
@@ -85,6 +85,8 @@ jobs:
             "platforms;android-34" \
             "cmake;3.22.1" \
             "ndk;$NDK_VERSION"
+
+          echo "Android NDK installed"
 
       # ========================================
       # DOWNLOAD FRESH TDLIB
@@ -104,7 +106,7 @@ jobs:
           git rev-parse HEAD
 
       # ========================================
-      # BUILD OPENSSL FOR TWO ARM ABIS
+      # BUILD OPENSSL FOR TWO ARCHITECTURES
       # ========================================
 
       - name: Build OpenSSL
@@ -127,7 +129,7 @@ jobs:
           echo "OpenSSL build completed"
 
       # ========================================
-      # CONFIGURE MAXIMUM SIZE OPTIMIZATION
+      # MAXIMUM SIZE OPTIMIZATION
       # ========================================
 
       - name: Configure Ultra Small Build
@@ -137,7 +139,7 @@ jobs:
 
           cd td/example/android
 
-          echo "Enabling MinSizeRel"
+          echo "Enabling MinSizeRel optimization"
 
           sed -i \
             's/CMAKE_BUILD_TYPE=RelWithDebInfo/CMAKE_BUILD_TYPE=MinSizeRel/g' \
@@ -146,10 +148,10 @@ jobs:
           grep 'CMAKE_BUILD_TYPE=MinSizeRel' \
             build-tdlib.sh
 
-          echo "Optimization configured"
+          echo "Size optimization configured"
 
       # ========================================
-      # BUILD JSONJAVA
+      # BUILD JSONJAVA TDLIB
       # ========================================
 
       - name: Build JSONJava TDLib
@@ -179,6 +181,9 @@ jobs:
           echo "Target architectures:"
           echo "$TARGET_ABIS"
 
+          echo "Android API:"
+          echo "$ANDROID_API"
+
           bash build-tdlib.sh \
             "$ANDROID_HOME" \
             "$NDK_VERSION" \
@@ -191,7 +196,7 @@ jobs:
           echo "JSONJava build completed"
 
       # ========================================
-      # COLLECT NATIVE LIBRARIES
+      # COLLECT JSONJAVA NATIVE LIBRARIES
       # ========================================
 
       - name: Collect Native Libraries
@@ -199,26 +204,36 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Collecting native libraries"
+          echo "Collecting JSONJava native libraries"
 
           for ABI in arm64-v8a armeabi-v7a
           do
             SOURCE="td/example/android/tdlib/libs/$ABI"
-
             DESTINATION="dist/$ABI"
 
             mkdir -p "$DESTINATION"
 
-            test -s "$SOURCE/libtdjni.so"
+            echo "Checking libraries for $ABI"
 
-            cp "$SOURCE/libtdjni.so" \
-              "$DESTINATION/libtdjni.so"
+            ls -lh "$SOURCE"
 
-            echo "Collected library for $ABI"
+            LIBRARY="$SOURCE/libtdjsonjava.so"
+
+            if [ ! -s "$LIBRARY" ]; then
+              echo "ERROR: Missing libtdjsonjava.so for $ABI"
+              exit 1
+            fi
+
+            cp "$LIBRARY" \
+              "$DESTINATION/libtdjsonjava.so"
+
+            echo "Successfully collected $ABI"
           done
 
+          echo "Native libraries collected"
+
       # ========================================
-      # COLLECT JSONJAVA SOURCE
+      # COLLECT JSONCLIENT JAVA FILE
       # ========================================
 
       - name: Collect JsonClient Java Source
@@ -232,7 +247,10 @@ jobs:
 
           DESTINATION="dist/java/org/drinkless/tdlib"
 
-          test -s "$SOURCE"
+          if [ ! -s "$SOURCE" ]; then
+            echo "ERROR: JsonClient.java not found"
+            exit 1
+          fi
 
           mkdir -p "$DESTINATION"
 
@@ -242,35 +260,39 @@ jobs:
           echo "JsonClient.java successfully added"
 
       # ========================================
-      # STRIP NATIVE LIBRARIES
+      # STRIP UNNECESSARY SYMBOLS
       # ========================================
 
-      - name: Strip Unnecessary Symbols
+      - name: Strip Native Libraries
         shell: bash
         run: |
           set -euo pipefail
 
           STRIP="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
 
+          echo "Removing unnecessary symbols"
+
           for ABI in arm64-v8a armeabi-v7a
           do
-            LIBRARY="dist/$ABI/libtdjni.so"
+            LIBRARY="dist/$ABI/libtdjsonjava.so"
 
-            echo "Stripping $ABI"
+            echo "Optimizing $ABI"
 
-            echo "Before:"
+            echo "Before stripping:"
             du -h "$LIBRARY"
 
             "$STRIP" \
               --strip-unneeded \
               "$LIBRARY"
 
-            echo "After:"
+            echo "After stripping:"
             du -h "$LIBRARY"
           done
 
+          echo "Symbol stripping completed"
+
       # ========================================
-      # VERIFY ALL REQUIRED FILES
+      # VERIFY JSONJAVA LIBRARIES
       # ========================================
 
       - name: Verify JSONJava Package
@@ -278,26 +300,38 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "Verifying package"
+          echo "Verifying JSONJava package"
 
           test -s \
-            dist/arm64-v8a/libtdjni.so
+            dist/arm64-v8a/libtdjsonjava.so
 
           test -s \
-            dist/armeabi-v7a/libtdjni.so
+            dist/armeabi-v7a/libtdjsonjava.so
 
           test -s \
             dist/java/org/drinkless/tdlib/JsonClient.java
 
           echo "All required files exist"
 
+          echo "Package contents:"
+
           find dist -type f -print
+
+          echo "Native library information:"
+
+          file \
+            dist/arm64-v8a/libtdjsonjava.so
+
+          file \
+            dist/armeabi-v7a/libtdjsonjava.so
 
           echo "Native library sizes:"
 
           du -h \
-            dist/arm64-v8a/libtdjni.so \
-            dist/armeabi-v7a/libtdjni.so
+            dist/arm64-v8a/libtdjsonjava.so \
+            dist/armeabi-v7a/libtdjsonjava.so
+
+          echo "JSONJava package verified"
 
       # ========================================
       # CREATE MAXIMUM COMPRESSION ZIP
@@ -333,8 +367,10 @@ jobs:
           du -h \
             TDLib-JSONJava-Ultra-Small.zip
 
+          echo "ZIP successfully created"
+
       # ========================================
-      # UPLOAD FINAL ZIP
+      # UPLOAD FINAL ZIP ARTIFACT
       # ========================================
 
       - name: Upload JSONJava ZIP
