@@ -1,3 +1,4 @@
+
 name: TDLib Ultra Small Build
 
 on:
@@ -21,44 +22,95 @@ jobs:
 
     steps:
 
+      # ==========================================
+      # CHECKOUT REPOSITORY WITH CORRECT HASH FORMAT
+      # ==========================================
+
       - name: Checkout SHA256 Repository
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Initializing SHA256 repository"
+          REPOSITORY="sargmike228/Burgundy-Messenger"
 
-          git init --object-format=sha256
+          echo "Checking repository hash algorithm..."
+
+          HASH_INFO="$(curl \
+            --fail \
+            --silent \
+            --show-error \
+            --location \
+            --retry 3 \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "https://api.github.com/repos/${REPOSITORY}/hash-algorithm")"
+
+          OBJECT_FORMAT="$(printf '%s' "$HASH_INFO" | \
+            python3 -c \
+            'import json,sys; print(json.load(sys.stdin)["hash_algorithm"])')"
+
+          case "$OBJECT_FORMAT" in
+            sha1|sha256)
+              echo "Repository format: $OBJECT_FORMAT"
+              ;;
+            *)
+              echo "Unsupported object format: $OBJECT_FORMAT"
+              exit 1
+              ;;
+          esac
+
+          # Initialize local repository using remote format
+          rm -rf .git
+
+          git init --object-format="$OBJECT_FORMAT"
 
           git remote add origin \
-            https://github.com/sargmike228/Burgundy-Messenger.git
+            "https://github.com/${REPOSITORY}.git"
 
           git fetch --depth=1 origin main
 
           git checkout -B main FETCH_HEAD
 
+          echo ""
           echo "Repository downloaded successfully"
 
+          echo "LOCAL OBJECT FORMAT:"
           git rev-parse --show-object-format
 
+          echo "REPOSITORY COMMIT:"
+          git rev-parse HEAD
 
 
-      # Удаляем старые локальные кеши
+      # ==========================================
+      # CLEAN EVERYTHING
+      # ==========================================
+
       - name: Clean Everything
+        shell: bash
         run: |
-          rm -rf ~/.gradle/caches
-          rm -rf ~/.cache/ccache
+          set -euo pipefail
+
+          rm -rf "$HOME/.gradle/caches"
+          rm -rf "$HOME/.cache/ccache"
+
           rm -rf td
           rm -rf dist
           rm -rf build
           rm -rf app/build
 
-      # Устанавливаем зависимости
+
+      # ==========================================
+      # INSTALL DEPENDENCIES
+      # ==========================================
+
       - name: Install Dependencies
+        shell: bash
         run: |
+          set -euo pipefail
+
           sudo apt-get update
 
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             build-essential \
             ninja-build \
             cmake \
@@ -67,57 +119,174 @@ jobs:
             php-cli \
             perl \
             wget \
+            curl \
             zip \
             unzip \
             zlib1g-dev \
             libssl-dev \
             openjdk-17-jdk
 
-      # Android NDK
+
+      # ==========================================
+      # ANDROID NDK
+      # ==========================================
+
       - name: Install Android NDK
+        shell: bash
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+          set -euo pipefail
+
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          test -x "$SDKMANAGER"
+
+          "$SDKMANAGER" \
+            --sdk_root="$ANDROID_HOME" \
             "platforms;android-34" \
             "cmake;3.22.1" \
             "ndk;$NDK_VERSION"
 
-      # Свежие исходники TDLib
+
+      # ==========================================
+      # DOWNLOAD TDLib
+      # ==========================================
+
       - name: Download TDLib
+        shell: bash
         run: |
+          set -euo pipefail
+
           git clone --depth 1 \
             https://github.com/tdlib/td.git td
 
-      # OpenSSL только для ARM
+          echo "TDLib downloaded successfully"
+
+
+      # ==========================================
+      # BUILD MINIMAL OPENSSL
+      # ==========================================
+
       - name: Build OpenSSL
+        shell: bash
         run: |
+          set -euo pipefail
+
           cd td/example/android
 
-          sed -i \
-            's/for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do/for ABI in arm64-v8a armeabi-v7a ; do/' \
-            build-openssl.sh
+          python3 - <<'PY'
+          from pathlib import Path
 
+          path = Path("build-openssl.sh")
+          text = path.read_text()
+
+          replacements = [
+              (
+                  "for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do",
+                  "for ABI in arm64-v8a armeabi-v7a ; do"
+              ),
+              (
+                  "sed -i.bak 's/-O3/-O3 -ffunction-sections -fdata-sections/g' Makefile || exit 1",
+                  "sed -i.bak 's/-O3/-Oz -ffunction-sections -fdata-sections/g' Makefile || exit 1"
+              )
+          ]
+
+          for old, new in replacements:
+              count = text.count(old)
+
+              if count != 1:
+                  raise SystemExit(
+                      f"Expected exactly one occurrence, found {count}: {old}"
+                  )
+
+              text = text.replace(old, new, 1)
+
+          path.write_text(text)
+
+          print("OpenSSL ARM-only configuration enabled")
+          print("OpenSSL -Oz optimization enabled")
+          PY
+
+          # Build only ARM architectures
           bash build-openssl.sh \
             "$ANDROID_HOME" \
             "$NDK_VERSION" \
             third-party/openssl \
             OpenSSL_1_1_1w
 
-      # Максимальная оптимизация размера
+
+      # ==========================================
+      # CONFIGURE TDLib SIZE OPTIMIZATION
+      # ==========================================
+
       - name: Configure Size Optimization
+        shell: bash
         run: |
+          set -euo pipefail
+
           cd td/example/android
 
-          sed -i \
-            's/CMAKE_BUILD_TYPE=RelWithDebInfo/CMAKE_BUILD_TYPE=MinSizeRel/g' \
-            build-tdlib.sh
+          python3 - <<'PY'
+          from pathlib import Path
 
-      # Собираем только две архитектуры
+          path = Path("build-tdlib.sh")
+          text = path.read_text()
+
+          old = (
+              '  cmake -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" '
+              '-DOPENSSL_ROOT_DIR="$OPENSSL_INSTALL_DIR/$ABI" '
+              '-DCMAKE_BUILD_TYPE=RelWithDebInfo '
+              '-GNinja '
+              '-DANDROID_ABI="$ABI" '
+              '-DANDROID_STL="$ANDROID_STL" '
+              '-DANDROID_PLATFORM="android-$ANDROID_API_LEVEL" '
+              '-DTD_ENABLE_PCH:BOOL=ON '
+              '"$TDLIB_INTERFACE_OPTION" .. || exit 1'
+          )
+
+          new = '''  LINKER_FLAGS="-Wl,--gc-sections -Wl,--icf=safe -Wl,--exclude-libs,ALL"
+
+            if [[ "$ABI" == "arm64-v8a" ]] ; then
+              LINKER_FLAGS="$LINKER_FLAGS -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
+            fi
+
+            cmake -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" -DOPENSSL_ROOT_DIR="$OPENSSL_INSTALL_DIR/$ABI" -DCMAKE_BUILD_TYPE=RelWithDebInfo -GNinja -DANDROID_ABI="$ABI" -DANDROID_STL="$ANDROID_STL" -DANDROID_PLATFORM="android-$ANDROID_API_LEVEL" -DTD_ENABLE_PCH:BOOL=ON -DCMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO="$LINKER_FLAGS" "$TDLIB_INTERFACE_OPTION" .. || exit 1'''
+
+          if text.count(old) != 1:
+              raise SystemExit(
+                  "Could not safely locate the original TDLib CMake command"
+              )
+
+          text = text.replace(old, new, 1)
+
+          path.write_text(text)
+
+          print("TDLib linker optimization configured")
+          print("ARM64 16 KB ELF alignment enabled")
+          PY
+
+
+      # ==========================================
+      # BUILD TDLib
+      # ==========================================
+
       - name: Build TDLib
+        shell: bash
         env:
-          CFLAGS: "-Oz -ffunction-sections -fdata-sections"
-          CXXFLAGS: "-Oz -ffunction-sections -fdata-sections"
-          LDFLAGS: "-Wl,--gc-sections"
+          CFLAGS: >-
+            -Oz
+            -ffunction-sections
+            -fdata-sections
+
+          CXXFLAGS: >-
+            -Oz
+            -ffunction-sections
+            -fdata-sections
+            -fvisibility=hidden
+            -fvisibility-inlines-hidden
+
         run: |
+          set -euo pipefail
+
           cd td/example/android
 
           bash build-tdlib.sh \
@@ -125,47 +294,178 @@ jobs:
             "$NDK_VERSION" \
             third-party/openssl \
             c++_static \
-            Java \
+            JSONJava \
             23 \
             "arm64-v8a armeabi-v7a"
 
-      # Удаляем отладочные символы
+          echo "TDLib build completed"
+
+
+      # ==========================================
+      # STRIP LIBRARIES
+      # ==========================================
+
       - name: Strip Libraries
+        shell: bash
         run: |
           set -euo pipefail
 
-          STRIP="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+          NDK_BIN="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+          STRIP="$NDK_BIN/llvm-strip"
+          NM="$NDK_BIN/llvm-nm"
+          READELF="$NDK_BIN/llvm-readelf"
 
           mkdir -p dist/arm64-v8a
           mkdir -p dist/armeabi-v7a
 
-          cp td/example/android/tdlib/libs/arm64-v8a/*.so \
-            dist/arm64-v8a/
+          shopt -s nullglob
 
-          cp td/example/android/tdlib/libs/armeabi-v7a/*.so \
-            dist/armeabi-v7a/
+          for ABI in arm64-v8a armeabi-v7a; do
 
-          find dist -name "*.so" \
-            -exec "$STRIP" --strip-unneeded {} \;
+            echo "Processing $ABI..."
 
-      # Максимальное ZIP-сжатие
+            SOURCE_DIR="td/example/android/tdlib/libs/$ABI"
+            DEST_DIR="dist/$ABI"
+
+            LIBRARIES=("$SOURCE_DIR"/*.so)
+
+            if (( ${#LIBRARIES[@]} == 0 )); then
+              echo "ERROR: No shared libraries found for $ABI"
+              exit 1
+            fi
+
+            cp "${LIBRARIES[@]}" "$DEST_DIR/"
+
+            for LIB in "$DEST_DIR"/*.so; do
+
+              echo "Stripping: $LIB"
+
+              "$STRIP" --strip-unneeded "$LIB"
+
+            done
+
+            JNI_LIB="$DEST_DIR/libtdjni.so"
+
+            if [[ ! -s "$JNI_LIB" ]]; then
+              echo "ERROR: libtdjni.so missing for $ABI"
+              exit 1
+            fi
+
+            # Verify ELF architecture
+            case "$ABI" in
+              arm64-v8a)
+                EXPECTED_MACHINE="AArch64"
+                ;;
+              armeabi-v7a)
+                EXPECTED_MACHINE="ARM"
+                ;;
+            esac
+
+            "$READELF" -h "$JNI_LIB" \
+              > "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
+
+            grep -Fq "Machine: $EXPECTED_MACHINE" \
+              "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
+
+            # Verify JNI entry point remains exported
+            "$NM" -D --defined-only "$JNI_LIB" \
+              > "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"
+
+            if ! grep -Eq '(^|[[:space:]])JNI_OnLoad$' \
+              "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"; then
+
+              echo "ERROR: JNI_OnLoad is not exported for $ABI"
+              exit 1
+            fi
+
+            # Verify 16 KB alignment for ARM64
+            if [[ "$ABI" == "arm64-v8a" ]]; then
+
+              "$READELF" -lW "$JNI_LIB" \
+                > "$RUNNER_TEMP/tdlib-program-headers.txt"
+
+              python3 - "$RUNNER_TEMP/tdlib-program-headers.txt" <<'PY'
+          import sys
+
+          path = sys.argv[1]
+          alignments = []
+
+          with open(path, encoding="utf-8") as file:
+              for line in file:
+                  parts = line.split()
+
+                  if parts and parts[0] == "LOAD":
+                      alignments.append(int(parts[-1], 0))
+
+          if not alignments:
+              raise SystemExit("No ELF LOAD segments found")
+
+          if any(value < 16384 for value in alignments):
+              raise SystemExit(
+                  f"ARM64 ELF is not 16 KB aligned: {alignments}"
+              )
+
+          print("ARM64 16 KB ELF alignment verified")
+          PY
+            fi
+
+            echo "Verified: $ABI"
+
+          done
+
+          echo ""
+          echo "All libraries successfully stripped and verified"
+
+
+      # ==========================================
+      # CREATE ULTRA SMALL ZIP
+      # ==========================================
+
       - name: Create Ultra Small ZIP
+        shell: bash
         run: |
           set -euo pipefail
 
           cd dist
 
-          zip -9 -X -r \
+          zip -9 -X -D -r \
             TDLib-Ultra-Small.zip \
             arm64-v8a \
             armeabi-v7a
 
+          # Test ZIP integrity
           unzip -t TDLib-Ultra-Small.zip
 
-          echo "FINAL ARCHIVE SIZE:"
+          echo ""
+          echo "======================================"
+          echo "FINAL ARM64 LIBRARIES"
+          echo "======================================"
+
+          du -h arm64-v8a/*.so
+
+          echo ""
+          echo "======================================"
+          echo "FINAL ARM32 LIBRARIES"
+          echo "======================================"
+
+          du -h armeabi-v7a/*.so
+
+          echo ""
+          echo "======================================"
+          echo "FINAL ZIP SIZE"
+          echo "======================================"
+
           du -h TDLib-Ultra-Small.zip
 
-      # Отдаём только ZIP
+          echo ""
+          echo "BUILD COMPLETED SUCCESSFULLY"
+
+
+      # ==========================================
+      # UPLOAD ONLY ZIP
+      # ==========================================
+
       - name: Upload ZIP
         uses: actions/upload-artifact@v4
         with:
