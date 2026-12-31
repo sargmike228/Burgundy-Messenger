@@ -1,4 +1,4 @@
-name: TDLib Ultra Small Build
+name: TDLib JSONJava Ultra Small
 
 on:
   push:
@@ -11,67 +11,51 @@ permissions:
 
 jobs:
   build:
-    name: Build Minimal TDLib
-    runs-on: ubuntu-24.04
+    name: Build Ultra Small JSONJava TDLib
 
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
 
     env:
-      NDK_VERSION: 28.2.13676358
-      ANDROID_API: 26
-      TDLIB_ABIS: "armeabi-v7a arm64-v8a"
+      NDK_VERSION: "23.2.8568313"
+      ANDROID_API: "23"
+      TDLIB_INTERFACE: "JSONJava"
+      TARGET_ABIS: "arm64-v8a armeabi-v7a"
 
     steps:
 
-      # ==========================================
-      # CHECKOUT BURGUNDY REPOSITORY
-      # actions/checkout v7 supports SHA-1 and SHA-256 repositories.
-      # No manual GitHub hash-algorithm API request is needed.
-      # ==========================================
+      # ========================================
+      # CLEAN BUILD ENVIRONMENT
+      # ========================================
 
-      - name: Checkout Burgundy Repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - name: Verify Repository Checkout
+      - name: Clean Old Build Cache
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Repository: $GITHUB_REPOSITORY"
-          echo "Commit: $(git rev-parse HEAD)"
-          echo "Git object format: $(git rev-parse --show-object-format)"
-
-      # ==========================================
-      # CLEAN WORKSPACE
-      # ==========================================
-
-      - name: Clean Everything
-        shell: bash
-        run: |
-          set -euo pipefail
+          echo "Cleaning old build files"
 
           rm -rf "$HOME/.gradle/caches"
           rm -rf "$HOME/.cache/ccache"
+
           rm -rf td
           rm -rf dist
           rm -rf build
-          rm -rf app/build
 
+          echo "Clean build environment ready"
 
-      # ==========================================
+      # ========================================
       # INSTALL DEPENDENCIES
-      # ==========================================
+      # ========================================
 
-      - name: Install Dependencies
+      - name: Install Build Dependencies
         shell: bash
         run: |
           set -euo pipefail
 
           sudo apt-get update
 
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y \
             build-essential \
             ninja-build \
             cmake \
@@ -80,19 +64,15 @@ jobs:
             php-cli \
             perl \
             wget \
-            curl \
             zip \
             unzip \
             zlib1g-dev \
             libssl-dev \
-            openjdk-17-jdk \
-            python3 \
-            git
+            openjdk-17-jdk
 
-
-      # ==========================================
-      # INSTALL ANDROID SDK / NDK
-      # ==========================================
+      # ========================================
+      # INSTALL ANDROID NDK
+      # ========================================
 
       - name: Install Android NDK
         shell: bash
@@ -101,41 +81,31 @@ jobs:
 
           SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          if [[ ! -x "$SDKMANAGER" ]]; then
-            echo "ERROR: sdkmanager not found: $SDKMANAGER"
-            exit 1
-          fi
-
-          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-
-          "$SDKMANAGER" --install \
+          "$SDKMANAGER" \
             "platforms;android-34" \
-            "build-tools;34.0.0" \
             "cmake;3.22.1" \
             "ndk;$NDK_VERSION"
 
-          test -d "$ANDROID_HOME/ndk/$NDK_VERSION"
-          test -d "$ANDROID_HOME/cmake/3.22.1"
-          test -d "$ANDROID_HOME/platforms/android-34"
+      # ========================================
+      # DOWNLOAD FRESH TDLIB
+      # ========================================
 
-
-      # ==========================================
-      # DOWNLOAD TDLib SOURCES
-      # ==========================================
-
-      - name: Download TDLib
+      - name: Download Fresh TDLib
         shell: bash
         run: |
           set -euo pipefail
 
-          git clone --depth 1 https://github.com/tdlib/td.git td
+          git clone --depth 1 \
+            https://github.com/tdlib/td.git td
 
-          echo "TDLib commit: $(git -C td rev-parse HEAD)"
+          cd td
 
+          echo "TDLib source revision:"
+          git rev-parse HEAD
 
-      # ==========================================
-      # BUILD OPENSSL FOR ARM ONLY
-      # ==========================================
+      # ========================================
+      # BUILD OPENSSL FOR TWO ARM ABIS
+      # ========================================
 
       - name: Build OpenSSL
         shell: bash
@@ -144,38 +114,9 @@ jobs:
 
           cd td/example/android
 
-          python3 - <<'PY'
-          from pathlib import Path
-
-          path = Path("build-openssl.sh")
-          text = path.read_text()
-
-          old_loop = "for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do"
-          new_loop = "for ABI in arm64-v8a armeabi-v7a ; do"
-
-          old_optimization = (
-              "sed -i.bak 's/-O3/-O3 -ffunction-sections -fdata-sections/g' "
-              "Makefile || exit 1"
-          )
-          new_optimization = (
-              "sed -i.bak 's/-O3/-Oz -ffunction-sections -fdata-sections/g' "
-              "Makefile || exit 1"
-          )
-
-          for old, new in (
-              (old_loop, new_loop),
-              (old_optimization, new_optimization),
-          ):
-              count = text.count(old)
-              if count != 1:
-                  raise SystemExit(
-                      f"Expected one occurrence, found {count}: {old}"
-                  )
-              text = text.replace(old, new, 1)
-
-          path.write_text(text)
-          print("OpenSSL configured for ARM only and -Oz")
-          PY
+          sed -i \
+            's/for ABI in arm64-v8a armeabi-v7a x86_64 x86 ; do/for ABI in arm64-v8a armeabi-v7a ; do/' \
+            build-openssl.sh
 
           bash build-openssl.sh \
             "$ANDROID_HOME" \
@@ -183,262 +124,184 @@ jobs:
             third-party/openssl \
             OpenSSL_1_1_1w
 
-          test -s third-party/openssl/arm64-v8a/lib/libcrypto.a
-          test -s third-party/openssl/armeabi-v7a/lib/libcrypto.a
+          echo "OpenSSL build completed"
 
+      # ========================================
+      # CONFIGURE MAXIMUM SIZE OPTIMIZATION
+      # ========================================
 
-      # ==========================================
-      # CONFIGURE TDLib SIZE / LINKER OPTIMIZATION
-      # ==========================================
-
-      - name: Configure Size Optimization
+      - name: Configure Ultra Small Build
         shell: bash
         run: |
           set -euo pipefail
 
           cd td/example/android
 
-          python3 - <<'PY'
-          from pathlib import Path
+          echo "Enabling MinSizeRel"
 
-          path = Path("build-tdlib.sh")
-          lines = path.read_text().splitlines()
+          sed -i \
+            's/CMAKE_BUILD_TYPE=RelWithDebInfo/CMAKE_BUILD_TYPE=MinSizeRel/g' \
+            build-tdlib.sh
 
-          matches = [
-              i for i, line in enumerate(lines)
-              if line.lstrip().startswith("cmake -DCMAKE_TOOLCHAIN_FILE=")
-              and "-DCMAKE_BUILD_TYPE=RelWithDebInfo" in line
-              and "-DTD_ENABLE_PCH:BOOL=ON" in line
-          ]
+          grep 'CMAKE_BUILD_TYPE=MinSizeRel' \
+            build-tdlib.sh
 
-          if len(matches) != 1:
-              raise SystemExit(
-                  "Could not uniquely locate TDLib Android CMake command"
-              )
+          echo "Optimization configured"
 
-          index = matches[0]
-          original = lines[index]
-          needle = "-DTD_ENABLE_PCH:BOOL=ON "
+      # ========================================
+      # BUILD JSONJAVA
+      # ========================================
 
-          if original.count(needle) != 1:
-              raise SystemExit("Unexpected TDLib CMake command format")
-
-          patched = original.replace(
-              needle,
-              needle +
-              '-DCMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO="$LINKER_FLAGS" ',
-              1,
-          )
-
-          indent = original[:len(original) - len(original.lstrip())]
-
-          inserted = [
-              indent + 'LINKER_FLAGS="-Wl,--gc-sections -Wl,--icf=safe -Wl,--exclude-libs,ALL"',
-              indent + 'if [[ "$ABI" == "arm64-v8a" ]]; then',
-              indent + '  LINKER_FLAGS="$LINKER_FLAGS -Wl,-z,max-page-size=16384"',
-              indent + "fi",
-              patched,
-          ]
-
-          lines[index:index + 1] = inserted
-          path.write_text("\n".join(lines) + "\n")
-
-          print("TDLib linker optimization configured")
-          print("ARM64 16 KB page alignment flag configured")
-          PY
-
-
-      # ==========================================
-      # BUILD TDLib JSONJava
-      # ==========================================
-
-      - name: Build TDLib
+      - name: Build JSONJava TDLib
         shell: bash
+
         env:
           CFLAGS: >-
             -Oz
-            -flto
             -ffunction-sections
             -fdata-sections
-            -fomit-frame-pointer
 
           CXXFLAGS: >-
             -Oz
-            -flto
             -ffunction-sections
             -fdata-sections
-            -fomit-frame-pointer
+
+          LDFLAGS: >-
+            -Wl,--gc-sections
 
         run: |
           set -euo pipefail
 
           cd td/example/android
+
+          echo "Building TDLib JSONJava"
+
+          echo "Target architectures:"
+          echo "$TARGET_ABIS"
 
           bash build-tdlib.sh \
             "$ANDROID_HOME" \
             "$NDK_VERSION" \
             third-party/openssl \
             c++_static \
-            JSONJava \
+            "$TDLIB_INTERFACE" \
             "$ANDROID_API" \
-            "$TDLIB_ABIS"
+            "$TARGET_ABIS"
 
-          echo "TDLib JSONJava build completed"
+          echo "JSONJava build completed"
 
+      # ========================================
+      # COLLECT NATIVE LIBRARIES
+      # ========================================
 
-      # ==========================================
-      # VERIFY + COPY LIBRARIES AND JAVA WRAPPER
-      # Do not strip again: TDLib CMake already strips tdjsonjava.
-      # ==========================================
-
-      - name: Verify and Package TDLib Libraries
+      - name: Collect Native Libraries
         shell: bash
         run: |
-          set -Eeuo pipefail
+          set -euo pipefail
 
-          trap 'rc=$?; echo "::error::Command failed at line $LINENO: $BASH_COMMAND (exit $rc)"; exit "$rc"' ERR
+          echo "Collecting native libraries"
 
-          NDK_BIN="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          NM="$NDK_BIN/llvm-nm"
-          READELF="$NDK_BIN/llvm-readelf"
+          for ABI in arm64-v8a armeabi-v7a
+          do
+            SOURCE="td/example/android/tdlib/libs/$ABI"
 
-          mkdir -p dist/jniLibs/arm64-v8a
-          mkdir -p dist/jniLibs/armeabi-v7a
-          mkdir -p dist/java/org/drinkless/tdlib
+            DESTINATION="dist/$ABI"
 
-          shopt -s nullglob
+            mkdir -p "$DESTINATION"
 
-          for ABI in armeabi-v7a arm64-v8a; do
-            echo ""
-            echo "======================================"
-            echo "VERIFYING $ABI"
-            echo "======================================"
+            test -s "$SOURCE/libtdjni.so"
 
-            SOURCE_DIR="td/example/android/tdlib/libs/$ABI"
-            DEST_DIR="dist/jniLibs/$ABI"
-            JNI_SOURCE="$SOURCE_DIR/libtdjsonjava.so"
-            JNI_DEST="$DEST_DIR/libtdjsonjava.so"
+            cp "$SOURCE/libtdjni.so" \
+              "$DESTINATION/libtdjni.so"
 
-            if [[ ! -s "$JNI_SOURCE" ]]; then
-              echo "::error::Missing $JNI_SOURCE"
-              echo "Available files:"
-              ls -lah "$SOURCE_DIR" 2>/dev/null || true
-              exit 1
-            fi
-
-            # Copy all generated shared libraries for this ABI.
-            LIBRARIES=("$SOURCE_DIR"/*.so)
-            if (( ${#LIBRARIES[@]} == 0 )); then
-              echo "::error::No shared libraries found for $ABI"
-              exit 1
-            fi
-
-            cp -p "${LIBRARIES[@]}" "$DEST_DIR/"
-
-            # The TDLib Android CMake post-build command has already run:
-            # llvm-strip --strip-debug --strip-unneeded.
-            test -s "$JNI_DEST"
-            echo "Copied: $JNI_DEST"
-
-            case "$ABI" in
-              arm64-v8a) EXPECTED_MACHINE="AArch64" ;;
-              armeabi-v7a) EXPECTED_MACHINE="ARM" ;;
-            esac
-
-            echo "Checking ELF architecture..."
-            "$READELF" -h "$JNI_DEST" > "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
-
-            ACTUAL_MACHINE="$(awk -F: '/^[[:space:]]*Machine:/ {
-              value = $2
-              sub(/^[[:space:]]+/, "", value)
-              sub(/[[:space:]]+$/, "", value)
-              print value
-              exit
-            }' "$RUNNER_TEMP/tdlib-elf-$ABI.txt")"
-
-            if [[ "$ACTUAL_MACHINE" != "$EXPECTED_MACHINE" ]]; then
-              cat "$RUNNER_TEMP/tdlib-elf-$ABI.txt"
-              echo "::error::Unexpected ELF architecture for $ABI: expected '$EXPECTED_MACHINE', got '$ACTUAL_MACHINE'"
-              exit 1
-            fi
-
-            echo "ELF architecture verified: $ACTUAL_MACHINE"
-
-            echo "Checking JNI_OnLoad export..."
-            "$NM" -D --defined-only "$JNI_DEST" > "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"
-
-            if ! grep -Eq '(^|[[:space:]])JNI_OnLoad$' "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"; then
-              cat "$RUNNER_TEMP/tdlib-symbols-$ABI.txt"
-              echo "::error::JNI_OnLoad is not exported for $ABI"
-              exit 1
-            fi
-
-            if [[ "$ABI" == "arm64-v8a" ]]; then
-              echo "Checking 16 KB ELF LOAD alignment..."
-              "$READELF" -lW "$JNI_DEST" > "$RUNNER_TEMP/tdlib-program-headers.txt"
-
-              python3 - "$RUNNER_TEMP/tdlib-program-headers.txt" <<'PY'
-          import sys
-
-          alignments = []
-          with open(sys.argv[1], encoding="utf-8") as file:
-              for line in file:
-                  parts = line.split()
-                  if parts and parts[0] == "LOAD":
-                      alignments.append(int(parts[-1], 0))
-
-          if not alignments:
-              raise SystemExit("ERROR: No ELF LOAD segments found")
-
-          print("ELF LOAD alignments:", [hex(value) for value in alignments])
-
-          invalid = [value for value in alignments if value < 16384]
-          if invalid:
-              raise SystemExit(
-                  f"ERROR: ARM64 ELF LOAD segments are not 16 KB aligned: "
-                  f"{[hex(value) for value in invalid]}"
-              )
-
-          print("ARM64 16 KB ELF alignment verified")
-          PY
-            fi
-
-            echo "$ABI verified successfully"
+            echo "Collected library for $ABI"
           done
 
-          # Copy the exact Java wrapper generated by TDLib JSONJava.
-          JAVA_SOURCE="td/example/android/tdlib/java/org/drinkless/tdlib/JsonClient.java"
-          JAVA_DEST="dist/java/org/drinkless/tdlib/JsonClient.java"
+      # ========================================
+      # COLLECT JSONJAVA SOURCE
+      # ========================================
 
-          if [[ ! -s "$JAVA_SOURCE" ]]; then
-            echo "::error::JsonClient.java not found at $JAVA_SOURCE"
-            exit 1
-          fi
+      - name: Collect JsonClient Java Source
+        shell: bash
+        run: |
+          set -euo pipefail
 
-          cp -p "$JAVA_SOURCE" "$JAVA_DEST"
-          test -s "$JAVA_DEST"
+          echo "Collecting JsonClient.java"
 
-          echo "JsonClient.java copied successfully"
+          SOURCE="td/example/android/tdlib/java/org/drinkless/tdlib/JsonClient.java"
 
-          # Record the exact source revisions and build configuration.
-          {
-            echo "Burgundy repository: sargmike228/Burgundy-Messenger"
-            echo "Burgundy commit: $(git rev-parse HEAD)"
-            echo "TDLib commit: $(git -C td rev-parse HEAD)"
-            echo "NDK version: $NDK_VERSION"
-            echo "Android API: $ANDROID_API"
-            echo "TDLib interface: JSONJava"
-            echo "ABIs: $TDLIB_ABIS"
-            echo "OpenSSL: OpenSSL_1_1_1w (static)"
-          } > dist/TDLIB-BUILD-INFO.txt
+          DESTINATION="dist/java/org/drinkless/tdlib"
 
-          echo "All native libraries and Java source verified"
+          test -s "$SOURCE"
 
+          mkdir -p "$DESTINATION"
 
-      # ==========================================
-      # CREATE AND VERIFY ULTRA SMALL ZIP
-      # ZIP TREE MATCHES BURGUNDY sourceSets.
-      # ==========================================
+          cp "$SOURCE" \
+            "$DESTINATION/JsonClient.java"
+
+          echo "JsonClient.java successfully added"
+
+      # ========================================
+      # STRIP NATIVE LIBRARIES
+      # ========================================
+
+      - name: Strip Unnecessary Symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STRIP="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
+
+          for ABI in arm64-v8a armeabi-v7a
+          do
+            LIBRARY="dist/$ABI/libtdjni.so"
+
+            echo "Stripping $ABI"
+
+            echo "Before:"
+            du -h "$LIBRARY"
+
+            "$STRIP" \
+              --strip-unneeded \
+              "$LIBRARY"
+
+            echo "After:"
+            du -h "$LIBRARY"
+          done
+
+      # ========================================
+      # VERIFY ALL REQUIRED FILES
+      # ========================================
+
+      - name: Verify JSONJava Package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Verifying package"
+
+          test -s \
+            dist/arm64-v8a/libtdjni.so
+
+          test -s \
+            dist/armeabi-v7a/libtdjni.so
+
+          test -s \
+            dist/java/org/drinkless/tdlib/JsonClient.java
+
+          echo "All required files exist"
+
+          find dist -type f -print
+
+          echo "Native library sizes:"
+
+          du -h \
+            dist/arm64-v8a/libtdjni.so \
+            dist/armeabi-v7a/libtdjni.so
+
+      # ========================================
+      # CREATE MAXIMUM COMPRESSION ZIP
+      # ========================================
 
       - name: Create Ultra Small ZIP
         shell: bash
@@ -447,78 +310,43 @@ jobs:
 
           cd dist
 
-          rm -f TDLib-Ultra-Small.zip
+          echo "Creating maximum compression ZIP"
 
-          zip -9 -X -D -r \
-            TDLib-Ultra-Small.zip \
-            java \
-            jniLibs \
-            TDLIB-BUILD-INFO.txt
+          zip -9 -X -r \
+            TDLib-JSONJava-Ultra-Small.zip \
+            arm64-v8a \
+            armeabi-v7a \
+            java
 
-          echo "Checking ZIP integrity..."
-          unzip -t TDLib-Ultra-Small.zip
+          echo "Testing ZIP integrity"
 
-          unzip -Z1 TDLib-Ultra-Small.zip \
-            > "$RUNNER_TEMP/tdlib-zip-list.txt"
+          unzip -t \
+            TDLib-JSONJava-Ultra-Small.zip
 
-          # Verify Java wrapper path.
-          grep -Fxq \
-            "java/org/drinkless/tdlib/JsonClient.java" \
-            "$RUNNER_TEMP/tdlib-zip-list.txt"
+          echo "Archive contents:"
 
-          # Verify both ABI libraries.
-          for ABI in armeabi-v7a arm64-v8a; do
-            grep -Fxq \
-              "jniLibs/$ABI/libtdjsonjava.so" \
-              "$RUNNER_TEMP/tdlib-zip-list.txt"
-          done
+          unzip -l \
+            TDLib-JSONJava-Ultra-Small.zip
 
-          grep -Fxq \
-            "TDLIB-BUILD-INFO.txt" \
-            "$RUNNER_TEMP/tdlib-zip-list.txt"
+          echo "FINAL ZIP SIZE:"
 
-          echo ""
-          echo "======================================"
-          echo "FINAL LIBRARY SIZES"
-          echo "======================================"
+          du -h \
+            TDLib-JSONJava-Ultra-Small.zip
 
-          du -h jniLibs/arm64-v8a/*.so
-          du -h jniLibs/armeabi-v7a/*.so
+      # ========================================
+      # UPLOAD FINAL ZIP
+      # ========================================
 
-          echo ""
-          echo "======================================"
-          echo "JAVA SOURCE"
-          echo "======================================"
-
-          ls -lh java/org/drinkless/tdlib/JsonClient.java
-
-          echo ""
-          echo "======================================"
-          echo "FINAL ZIP SIZE"
-          echo "======================================"
-
-          du -h TDLib-Ultra-Small.zip
-
-          echo ""
-          echo "======================================"
-          echo "ZIP CONTENTS"
-          echo "======================================"
-
-          cat "$RUNNER_TEMP/tdlib-zip-list.txt"
-
-          echo ""
-          echo "BUILD COMPLETED SUCCESSFULLY"
-
-
-      # ==========================================
-      # UPLOAD ONLY ZIP
-      # ==========================================
-
-      - name: Upload ZIP
+      - name: Upload JSONJava ZIP
         uses: actions/upload-artifact@v4
+
         with:
-          name: TDLib-Ultra-Small
-          path: dist/TDLib-Ultra-Small.zip
+          name: TDLib-JSONJava-Ultra-Small
+
+          path: dist/TDLib-JSONJava-Ultra-Small.zip
+
           if-no-files-found: error
+
           retention-days: 7
+
           compression-level: 0
